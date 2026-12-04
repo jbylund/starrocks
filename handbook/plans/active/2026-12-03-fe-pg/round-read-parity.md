@@ -1,6 +1,6 @@
 # Round: read-query parity in the corpus replay
 
-Status: active, started 2026-12-04.
+Status: done, 2026-12-04 (goal met; items 4 and 7 not done).
 
 ## Goal
 
@@ -40,4 +40,26 @@ Items 1, 2, 3, 5 and 6 together fix 8 statements (397/400). Items 4 and 7 are st
 
 ## Results
 
-(filled in by the coordinator after the merge)
+Merged into `fe-pg` as c3666b34760 (WS4) and f95795f761a (WS3). The checks below ran on the merged build, on a fresh `up.sh --pg --local-be` cluster.
+
+| Item | Result |
+|---|---|
+| 1 | Fixed. `ARRAY(SELECT f(x) FROM unnest(arr) x [WHERE p])` becomes `array_map`/`array_filter`. `array || array` is `array_concat`, with a NULL side counted as empty. |
+| 2 | Fixed. `WITH ORDINALITY` works on `pg_partition_ancestors`. A correlated scalar subquery ending in `ORDER BY k LIMIT 1` becomes `IF(count(k) > 0, min_by(v, k), any_value(v))` (`max_by` for DESC NULLS LAST). This applies only when the key sorts NULLs last; a NULLs-first key (default DESC, or ASC NULLS FIRST) and an uncorrelated subquery are left as written. |
+| 3 | Fixed. A catalog column declared `timestamptz` is described as 1184 when selected as is. Only `timestamptz` is overridden. The value text carries no UTC offset. In the simple protocol, DATETIME result columns now go through the describer, as ambiguous STRING columns already did. |
+| 4 | Not fixed. The nested `ARRAY(... = ANY(polroles))` ends up as uncorrelated scalar subqueries inside a lambda inside a correlated subquery, and StarRocks refuses it with "Non-EQ correlated predicate". A fix would hoist them into the outer FROM. |
+| 5 | Fixed. `pg_available_extensions()` has PG's 3 columns. |
+| 6 | Fixed. `pg_sleep` is described as void in the extended protocol, and its values are NULL. The simple protocol still reports bool. |
+| 7 | Not fixed. StarRocks has no standalone interval value, so the statement still fails with 0A000. |
+
+| Check | Before | After |
+|---|---|---|
+| Corpus replay, read statements | 389/400 | 397/400 |
+| Corpus replay, all statements | 389/414 | 397/414 (sqlalchemy 136/136, psql 108/110, pgjdbc 107/114, psycopg3 27/30, psycopg2 19/24) |
+| fe-pg unit tests | 236 | 239, 0 failures |
+| Smoke M3 | 30/30 | 30/30 |
+| MySQL differential (simple, extended, binary) | 59/59 each | 59/59 each |
+| PG differential | 52/54 | 52/54 (same two documented differences) |
+| Diff guard | ok | ok |
+
+The 17 remaining failures are psql-065 and psql-098 (item 4), psycopg2-010 (item 7), and the 14 write statements: temporary tables, `RETURNING` and `COPY`.
