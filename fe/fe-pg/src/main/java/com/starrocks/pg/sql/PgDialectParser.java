@@ -14,16 +14,31 @@
 
 package com.starrocks.pg.sql;
 
+import com.starrocks.pg.api.PgSession;
+import com.starrocks.pg.api.PgSqlException;
 import com.starrocks.pg.compat.CompatSql;
+import com.starrocks.pg.sql.build.PgParsingException;
+import com.starrocks.pg.sql.build.PgStatementBuilders;
+import com.starrocks.pg.sql.parse.PgParser;
+import com.starrocks.pg.sql.proto.PgQuery;
+import com.starrocks.qe.ConnectContext;
 import com.starrocks.qe.SessionVariable;
+import com.starrocks.sql.ast.OriginStatement;
 import com.starrocks.sql.ast.StatementBase;
+import com.starrocks.sql.parser.ParsingException;
 import com.starrocks.sql.parser.SqlDialectParser;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The M1 stub of the {@code postgres} dialect: it parses the text with the StarRocks parser. WS3 replaces
- * this class with the real PG parser; the service registration stays.
+ * The {@code postgres} dialect: PG text to StarRocks AST, with libpg_query as the parser.
+ *
+ * <p>The statement usually comes from the per-thread cache of the splitter, so it is parsed once. The session is
+ * {@link PgSession#of(ConnectContext)}: the live PG session on the observer, a read-only view on the leader.
+ *
+ * <p>Session statements that a MySQL-port client sends in this dialect (SET, BEGIN, COMMIT, ROLLBACK) go to the
+ * StarRocks parser; that is also how a client switches back with {@code SET sql_dialect = 'mysql'}.
  */
 public final class PgDialectParser implements SqlDialectParser {
     public static final String DIALECT = "postgres";
@@ -35,6 +50,55 @@ public final class PgDialectParser implements SqlDialectParser {
 
     @Override
     public List<StatementBase> parse(String sql, SessionVariable sessionVariable) {
-        return CompatSql.parseStarRocks(sql, sessionVariable);
+        List<PgParser.Statement> parsed = new ArrayList<>(1);
+        PgParser.Statement cached = PgParser.take(sql);
+        try {
+            if (cached != null) {
+                parsed.add(cached);
+            } else {
+                parsed.addAll(PgParser.parse(sql));
+            }
+        } catch (PgSqlException e) {
+            throw new PgParsingException(e.sqlState(), e.getMessage(), e.position().orElse(0));
+        }
+        PgSession session = PgSession.of(ConnectContext.get());
+        List<StatementBase> result = new ArrayList<>(parsed.size());
+        for (int i = 0; i < parsed.size(); i++) {
+            PgParser.Statement s = parsed.get(i);
+            try {
+                result.add(buildOne(s, sql, i, session, sessionVariable));
+            } catch (PgParsingException e) {
+                throw e;
+            } catch (StackOverflowError e) {
+                throw PgParsingException.of("54001", "statement too complex");
+            }
+        }
+        return result;
+    }
+
+    private static StatementBase buildOne(PgParser.Statement s, String sql, int index, PgSession session,
+                                          SessionVariable sessionVariable) {
+        PgQuery.Node node = s.node();
+        switch (node.getNodeCase()) {
+            case VARIABLE_SET_STMT:
+            case TRANSACTION_STMT: {
+                try {
+                    List<StatementBase> sr = CompatSql.parseStarRocks(s.text(), sessionVariable);
+                    if (sr.size() == 1) {
+                        sr.get(0).setOrigStmt(new OriginStatement(s.text(), 0));
+                        return sr.get(0);
+                    }
+                } catch (ParsingException e) {
+                    // fall through: not a statement that StarRocks knows either
+                }
+                throw PgParsingException.unsupported(s.text().split("\\s+", 2)[0].toUpperCase());
+            }
+            default:
+                break;
+        }
+        long sqlMode = sessionVariable == null ? 0 : sessionVariable.getSqlMode();
+        StatementBase stmt = PgStatementBuilders.build(node, s.text(), session, sqlMode);
+        stmt.setOrigStmt(new OriginStatement(s.text(), 0));
+        return stmt;
     }
 }
