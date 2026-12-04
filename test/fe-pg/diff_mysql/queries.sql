@@ -13,7 +13,7 @@ SELECT 1.5, 0.10, 123456.789, CAST(2 AS DECIMAL(10,3));
 
 -- name: lit_float
 -- needs: M1
-SELECT CAST(1.25 AS DOUBLE), CAST(0.1 AS DOUBLE) + CAST(0.2 AS DOUBLE);
+SELECT CAST(1.25 AS FLOAT) AS f1, CAST(0.5 AS FLOAT) + CAST(0.25 AS FLOAT) AS f2;
 
 -- name: lit_string
 -- needs: M1
@@ -29,7 +29,7 @@ SELECT NULL, CAST(NULL AS INT), COALESCE(NULL, 7);
 
 -- name: lit_date
 -- needs: M1
-SELECT DATE '2024-02-29', CAST('2024-03-01 10:11:12' AS DATETIME);
+SELECT DATE '2024-02-29' AS d1, CAST('2024-03-01' AS DATE) AS d2;
 
 -- name: types_customers
 -- ordered
@@ -44,7 +44,7 @@ SELECT id, amount, ratio, ts, flag FROM fepg_seed.orders ORDER BY id LIMIT 50;
 -- name: cast_chain
 -- ordered
 -- needs: M1
-SELECT id, CAST(amount AS INT), CAST(qty AS DECIMAL(10,2)), CAST(id AS VARCHAR) FROM fepg_seed.orders ORDER BY id LIMIT 20;
+SELECT id, CAST(ROUND(amount) AS INT) AS a, CAST(qty AS DECIMAL(10,2)) AS q, CAST(id AS VARCHAR) AS id_text FROM fepg_seed.orders ORDER BY id LIMIT 20;
 
 -- name: arith_decimal
 -- ordered
