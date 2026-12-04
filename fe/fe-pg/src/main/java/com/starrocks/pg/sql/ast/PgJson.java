@@ -64,6 +64,10 @@ final class PgJson {
         static Step index(long index) {
             return new Step(null, index);
         }
+
+        static Step wildcard() {
+            return new Step(null, null);
+        }
     }
 
     /** One column of a record definition list: the type PG gives it, and the one it is stored as inside the struct. */
@@ -88,6 +92,8 @@ final class PgJson {
         for (Step s : steps) {
             if (s.key() != null) {
                 sb.append(".\"").append(s.key().replace("\\", "\\\\").replace("\"", "\\\"")).append('"');
+            } else if (s.index() == null) {
+                sb.append("[*]");
             } else {
                 sb.append('[').append(s.index()).append(']');
             }
@@ -399,7 +405,7 @@ final class PgJson {
     }
 
     /** The JSON text of a value, with quotes on a string and {@code null} for a NULL, through a one-key object. */
-    private static Expr jsonText(Expr value) {
+    static Expr jsonText(Expr value) {
         Expr object = new CastExpr(new TypeDef(StringType.STRING), new FunctionCallExpr("json_object",
                 new ArrayList<>(List.of(new StringLiteral("k"), value))));
         Expr length = new FunctionCallExpr("length", new ArrayList<>(List.of(object.clone())));
@@ -407,11 +413,39 @@ final class PgJson {
                 ArithmeticExpr.Operator.SUBTRACT, length, new IntLiteral(7)))));
     }
 
+    /** {@code "key":value} for one object member; a NULL value gives NULL (the member is absent) when asked. */
+    static Expr pairText(Expr key, Expr value, boolean absentOnNull) {
+        Expr pair = new FunctionCallExpr("concat", new ArrayList<>(List.of(jsonText(key), new StringLiteral(":"),
+                jsonText(value))));
+        return absentOnNull ? new FunctionCallExpr("if", new ArrayList<>(List.of(new IsNullPredicate(value.clone(), false),
+                new NullLiteral(), pair))) : pair;
+    }
+
+    static Expr parse(Expr text) {
+        return new FunctionCallExpr("parse_json", new ArrayList<>(List.of(text)));
+    }
+
+    static Expr concatAll(String open, Expr middle, String close) {
+        return new FunctionCallExpr("concat", new ArrayList<>(List.of(new StringLiteral(open), middle,
+                new StringLiteral(close))));
+    }
+
+    /** The non-NULL parts joined with commas; NULL parts drop out of an array_join. */
+    static Expr joinNonNull(List<Expr> parts) {
+        return new FunctionCallExpr("array_join", new ArrayList<>(List.of(new ArrayExpr(null, new ArrayList<>(parts)),
+                new StringLiteral(","))));
+    }
+
     /**
      * {@code json_agg(x ORDER BY y)} and {@code json_object_agg(k, v)}: the JSON text of each element is collected in
      * order and joined, because the BE cannot cast an ARRAY or MAP to JSON.
      */
     static Expr aggregate(String name, List<Expr> args, List<OrderByElement> order, Expr filter) {
+        return aggregate(name, args, order, filter, false);
+    }
+
+    /** As above; {@code absentOnNull} drops the NULL values (SQL/JSON ABSENT ON NULL). */
+    static Expr aggregate(String name, List<Expr> args, List<OrderByElement> order, Expr filter, boolean absentOnNull) {
         boolean object = name.endsWith("object_agg");
         Expr element = jsonText(args.get(0));
         if (object) {
@@ -419,8 +453,13 @@ final class PgJson {
             element = new FunctionCallExpr("concat", new ArrayList<>(List.of(key, new StringLiteral(":"),
                     jsonText(args.get(1)))));
         }
-        if (filter != null) {
-            element = new FunctionCallExpr("if", new ArrayList<>(List.of(filter, element, new NullLiteral())));
+        Expr keep = filter;
+        if (absentOnNull) {
+            Expr present = new IsNullPredicate(args.get(object ? 1 : 0).clone(), true);
+            keep = keep == null ? present : new CompoundPredicate(CompoundPredicate.Operator.AND, keep, present);
+        }
+        if (keep != null) {
+            element = new FunctionCallExpr("if", new ArrayList<>(List.of(keep, element, new NullLiteral())));
         }
         List<Expr> exprs = new ArrayList<>(List.of(element));
         for (OrderByElement o : order) {

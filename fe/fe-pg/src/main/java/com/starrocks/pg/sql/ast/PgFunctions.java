@@ -148,6 +148,37 @@ final class PgFunctions {
                 return providerOrFallback(eb, name, args);
             case "now":
                 return call("now", args);
+            case "random":
+                if (args.size() == 2) {
+                    // PG 17 random(min, max): an integer in [min, max]
+                    Expr span = new com.starrocks.sql.ast.expression.ArithmeticExpr(
+                            com.starrocks.sql.ast.expression.ArithmeticExpr.Operator.ADD,
+                            new com.starrocks.sql.ast.expression.ArithmeticExpr(
+                                    com.starrocks.sql.ast.expression.ArithmeticExpr.Operator.SUBTRACT, args.get(1),
+                                    args.get(0).clone()), new IntLiteral(1));
+                    Expr scaled = new com.starrocks.sql.ast.expression.ArithmeticExpr(
+                            com.starrocks.sql.ast.expression.ArithmeticExpr.Operator.MULTIPLY, call("rand", List.of()), span);
+                    return new CastExpr(new TypeDef(com.starrocks.type.IntegerType.BIGINT), new com.starrocks.sql.ast.expression
+                            .ArithmeticExpr(com.starrocks.sql.ast.expression.ArithmeticExpr.Operator.ADD,
+                            call("floor", List.of(scaled)), args.get(0).clone()));
+                }
+                return call("rand", args);
+            case "to_bin":
+                return call("bin", args);
+            case "to_oct":
+                return call("conv", List.of(args.get(0), new IntLiteral(10), new IntLiteral(8)));
+            case "array_reverse":
+                return call("reverse", args);
+            case "casefold":
+                return call("lower", args);
+            case "array_sort":
+                if (args.size() == 1) {
+                    // PG sorts NULLs last; array_sort puts them first
+                    Expr array = args.get(0);
+                    return call("array_concat", List.of(
+                            call("array_sort", List.of(arrayFilter(array.clone(), true))), arrayFilter(array, false)));
+                }
+                throw PgParsingException.unsupported("array_sort with a direction or NULL ordering");
             default:
                 break;
         }
@@ -168,6 +199,16 @@ final class PgFunctions {
 
     static boolean isAggregateName(String name) {
         return name != null && AGGREGATES.contains(name.toLowerCase(Locale.ROOT));
+    }
+
+    /** {@code array_filter(a, x -> x IS [NOT] NULL)}. */
+    private static Expr arrayFilter(Expr array, boolean notNull) {
+        Expr body = new com.starrocks.sql.ast.expression.IsNullPredicate(
+                new com.starrocks.sql.ast.expression.SlotRef(com.starrocks.sql.ast.QualifiedName.of(List.of("__pg_x"))),
+                notNull);
+        Expr lambda = new com.starrocks.sql.ast.expression.LambdaFunctionExpr(List.of(body,
+                new com.starrocks.sql.ast.expression.LambdaArgument("__pg_x")));
+        return call("array_filter", List.of(array, call("array_map", List.of(lambda, array.clone()))));
     }
 
     private static Expr intDivide(List<Expr> args) {

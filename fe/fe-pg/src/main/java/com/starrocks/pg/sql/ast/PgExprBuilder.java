@@ -112,6 +112,8 @@ final class PgExprBuilder {
     /** Named windows of the SELECT being built, from its WINDOW clause. */
     private Map<String, PgQuery.WindowDef> namedWindows = Map.of();
 
+    private final PgSqlJson sqlJson = new PgSqlJson(this);
+
     PgExprBuilder(PgBuildState st) {
         this.st = st;
     }
@@ -181,6 +183,22 @@ final class PgExprBuilder {
                 return new DefaultValueExpr(com.starrocks.sql.parser.NodePosition.ZERO);
             case GROUPING_FUNC:
                 return new GroupingFunctionCallExpr("grouping", buildAll(node.getGroupingFunc().getArgsList()));
+            case JSON_OBJECT_CONSTRUCTOR:
+                return sqlJson.objectConstructor(node.getJsonObjectConstructor());
+            case JSON_ARRAY_CONSTRUCTOR:
+                return sqlJson.arrayConstructor(node.getJsonArrayConstructor());
+            case JSON_OBJECT_AGG:
+                return sqlJson.objectAgg(node.getJsonObjectAgg());
+            case JSON_ARRAY_AGG:
+                return sqlJson.arrayAgg(node.getJsonArrayAgg());
+            case JSON_IS_PREDICATE:
+                return sqlJson.isJson(node.getJsonIsPredicate(), false);
+            case JSON_FUNC_EXPR:
+                return sqlJson.funcExpr(node.getJsonFuncExpr());
+            case JSON_PARSE_EXPR:
+                return PgJson.parse(build(node.getJsonParseExpr().getExpr().getRawExpr()));
+            case JSON_SCALAR_EXPR:
+                return PgJson.toJson(build(node.getJsonScalarExpr().getExpr()));
             case ROW_EXPR:
                 throw PgParsingException.unsupported("row constructors");
             case NAMED_ARG_EXPR:

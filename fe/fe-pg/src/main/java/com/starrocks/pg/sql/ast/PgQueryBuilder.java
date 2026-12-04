@@ -360,6 +360,21 @@ final class PgQueryBuilder {
             }
             case COALESCE_EXPR:
                 return "coalesce";
+            case JSON_OBJECT_CONSTRUCTOR:
+                return "json_object";
+            case JSON_ARRAY_CONSTRUCTOR:
+                return "json_array";
+            case JSON_OBJECT_AGG:
+                return "json_objectagg";
+            case JSON_ARRAY_AGG:
+                return "json_arrayagg";
+            case JSON_PARSE_EXPR:
+                return "json";
+            case JSON_SCALAR_EXPR:
+                return "json_scalar";
+            case JSON_FUNC_EXPR:
+                return n.getJsonFuncExpr().getOp() == PgQuery.JsonExprOp.JSON_EXISTS_OP ? "json_exists"
+                        : n.getJsonFuncExpr().getOp() == PgQuery.JsonExprOp.JSON_VALUE_OP ? "json_value" : "json_query";
             case MIN_MAX_EXPR:
                 return n.getMinMaxExpr().getOp() == PgQuery.MinMaxOp.IS_GREATEST ? "greatest" : "least";
             case A_ARRAY_EXPR:
