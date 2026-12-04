@@ -94,6 +94,8 @@ fe-pg translates the PostgreSQL JSON operators and functions to the StarRocks `J
   - `json(b)_typeof` reads a JSON string whose text is `null`, `true` or a number as that type.
   - `@>` and `<@` on JSON match top-level keys and arrays; an object nested inside an object must be equal, not a subset.
   - A path and a key list for `#>`, `?|` and `?&` must be constants. `jsonb_set`, `jsonb_insert`, `jsonb_strip_nulls`, `jsonb || jsonb`, `jsonb - key`, `#-`, `JSON_VALUE`, `JSON_QUERY` and `JSON_EXISTS` are not supported.
+  - SQL/JSON (PostgreSQL 16 and 17): `JSON_OBJECT`, `JSON_ARRAY`, `JSON_OBJECTAGG`, `JSON_ARRAYAGG` (`NULL` or `ABSENT ON NULL`, `RETURNING json`, `jsonb`, `text`), `IS [NOT] JSON [VALUE | OBJECT | ARRAY | SCALAR]`, `JSON_EXISTS`, `JSON_VALUE` and `JSON_QUERY`. Paths support `$`, member names, non-negative subscripts and `[*]`; filters, `last`, ranges, methods, `PASSING` variables, `WITH UNIQUE KEYS`, `ERROR ON EMPTY` and `ERROR ON ERROR`, `JSON_TABLE`, and `JSON_QUERY` with `CONDITIONAL WRAPPER` are refused. `lax` and `strict` paths translate the same, so `lax` does not unwrap arrays. A string value that looks like a JSON object or array is embedded as JSON by `JSON_OBJECT`. `IS JSON` of a text that starts with a brace or bracket needs the text to parse; `IS JSON` of a `json` column reads its text.
+  - Also mapped from PostgreSQL 16 to 18: `any_value`, `random(min, max)`, `to_bin` and `to_oct` (non-negative values), `array_reverse`, `array_sort` (without direction options), `casefold` (as `lower`). `uuidv7` and `uuid_extract_timestamp` are not supported.
   - `SELECT *` next to a lateral record, and `json(b)_each` in a select list, are not supported.
 
 ## Limitations in this version
