@@ -71,8 +71,13 @@ The node exposes these metrics on the FE `/metrics` endpoint, next to the stock 
 | `pg_connections_current` | gauge | PostgreSQL connections that are open now. |
 | `pg_connections_total` | counter | PostgreSQL connections accepted since start. |
 | `pg_startup_failures_total` | counter | Connections that failed before the session started, for example a failed TLS handshake or login. |
+| `pg_auth_failures_total` | counter | PostgreSQL logins that were refused. |
+| `pg_protocol_errors_total` | counter | Messages that broke the PostgreSQL protocol, so the connection was closed. |
+| `pg_cancel_requests_total` | counter | PostgreSQL cancel requests received. |
+| `pg_adapter_rows_total` | counter | Result rows re-encoded from the internal MySQL text format to PostgreSQL messages. |
+| `pg_catalog_truncations_total` | counter | `pg_catalog` relations cut off at `pg_catalog_max_rows` rows. A rising value means clients see incomplete catalog listings. |
 
-These three metrics are registered by the wire-protocol part of fe-pg. Other `pg_*` metrics are added by the part of fe-pg that owns them and are described with that part. PostgreSQL queries also count in the stock query metrics and the audit log.
+PostgreSQL queries also count in the stock query metrics and the audit log.
 
 ## Limitations in this version
 
@@ -81,5 +86,7 @@ These three metrics are registered by the wire-protocol part of fe-pg. Other `pg
 - `timestamptz` maps to `DATETIME` after conversion to the session `TimeZone`. Values lose their offset.
 - Division by zero does not raise the PostgreSQL error `22012`, because that needs a change in the BE.
 - Authentication is cleartext password, over TLS. MD5 and SCRAM-SHA-256 are not supported, because StarRocks does not store compatible password hashes.
-- Not supported: arrays as a column type, `uuid`, `bytea`, ranges and user-defined types; `COPY`, `LISTEN` and `NOTIFY`, logical replication, stored procedures and triggers.
+- Arrays of scalar types are returned as PostgreSQL arrays in text format. Arrays in binary format are not supported, and arrays of `MAP` or `STRUCT` are returned as text.
+- Cursors move forward only. `SCROLL` and backward `FETCH` or `MOVE` are not supported.
+- Not supported: `uuid`, `bytea`, ranges and user-defined types; `INSERT ... RETURNING`, temporary tables, `LEFT JOIN LATERAL`, `COPY`, `LISTEN` and `NOTIFY`, logical replication, stored procedures and triggers.
 - Unqualified names resolve against the current database and `pg_catalog` only. A `search_path` with more than one user schema is not supported.

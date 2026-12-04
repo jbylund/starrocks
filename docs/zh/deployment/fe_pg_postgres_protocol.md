@@ -71,8 +71,13 @@ fe-pg 读取 `$STARROCKS_HOME` 下的 `conf/pg.conf`。格式与 `fe.conf` 相�
 | `pg_connections_current` | gauge | 当前打开的 PostgreSQL 连接数。 |
 | `pg_connections_total` | counter | 自启动以来接受的 PostgreSQL 连接总数。 |
 | `pg_startup_failures_total` | counter | 在会话启动前失败的连接数，例如 TLS 握手或登录失败。 |
+| `pg_auth_failures_total` | counter | 被拒绝的 PostgreSQL 登录数。 |
+| `pg_protocol_errors_total` | counter | 违反 PostgreSQL 协议、导致连接被关闭的消息数。 |
+| `pg_cancel_requests_total` | counter | 收到的 PostgreSQL 取消请求数。 |
+| `pg_adapter_rows_total` | counter | 从内部 MySQL 文本格式重新编码为 PostgreSQL 消息的结果行数。 |
+| `pg_catalog_truncations_total` | counter | 因达到 `pg_catalog_max_rows` 行而被截断的 `pg_catalog` 关系数。该值持续增长表示客户端看到的目录列表不完整。 |
 
-这三个指标由 fe-pg 的线路协议部分注册。其他 `pg_*` 指标由各自负责的部分添加，并在对应部分说明。PostgreSQL 查询同样计入原有的查询指标和审计日志。
+PostgreSQL 查询同样计入原有的查询指标和审计日志。
 
 ## 当前版本的限制
 
@@ -81,5 +86,7 @@ fe-pg 读取 `$STARROCKS_HOME` 下的 `conf/pg.conf`。格式与 `fe.conf` 相�
 - `timestamptz` 在转换为会话 `TimeZone` 后映射为 `DATETIME`，值会丢失时区偏移。
 - 除以零不会返回 PostgreSQL 错误 `22012`，因为这需要修改 BE。
 - 认证方式为基于 TLS 的明文密码。不支持 MD5 和 SCRAM-SHA-256，因为 StarRocks 不存储与之兼容的密码哈希。
-- 不支持：数组列类型、`uuid`、`bytea`、范围类型和用户自定义类型；`COPY`、`LISTEN` 和 `NOTIFY`、逻辑复制、存储过程和触发器。
+- 标量类型的数组以文本格式的 PostgreSQL 数组返回。不支持二进制格式的数组，`MAP` 或 `STRUCT` 的数组以文本返回。
+- 游标只能向前移动。不支持 `SCROLL` 以及向后的 `FETCH` 或 `MOVE`。
+- 不支持：`uuid`、`bytea`、范围类型和用户自定义类型；`INSERT ... RETURNING`、临时表、`LEFT JOIN LATERAL`、`COPY`、`LISTEN` 和 `NOTIFY`、逻辑复制、存储过程和触发器。
 - 不带限定符的名称只在当前数据库和 `pg_catalog` 中解析。不支持包含多个用户 schema 的 `search_path`。
