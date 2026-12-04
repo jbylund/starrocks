@@ -6,7 +6,8 @@ Usage (from anywhere):
 
 It changes into test/, replaces lib.sr_sql_lib.MysqlLib with lib.pg_lib.PgLib, and executes the unmodified
 test/run.py. With no -d/--dir/-l option it runs every directory listed in dual_dialect_cases.txt, one run.py
-pass per directory, with --config test/fe-pg/sqltester/sr-pg.conf unless --config is given.
+pass per directory, with a config derived from conf/sr.conf for the instance's PG port unless --config is given.
+`--instance NAME` selects the cluster instance (default ws5 or $FEPG_INSTANCE).
 Cases are validated against the R files recorded on the MySQL port.
 """
 import os
@@ -42,7 +43,24 @@ def run_once(argv):
     return 0
 
 
+def make_config():
+    """Derive a tester config from conf/sr.conf with the instance's PG port, HTTP port and mysql_cmd."""
+    import tempfile
+    sys.path.insert(0, str(HERE.parent))
+    from fepg import config
+    base = config.port_base()
+    text = (TEST_DIR / "conf" / "sr.conf").read_text()
+    text = text.replace("  port = 9030", f"  port = {base + 32}", 1).replace("  http_port = 8030", f"  http_port = {base + 11}", 1)
+    text = text.replace("-P${cluster.port}", f"-P{base + 14}")
+    path = pathlib.Path(tempfile.gettempdir()) / f"fepg-sr-pg-{config.instance()}.conf"
+    path.write_text(text)
+    return str(path)
+
+
 def main():
+    sys.path.insert(0, str(HERE.parent))
+    from fepg import config
+    config.apply_instance_arg()
     args = sys.argv[1:]
     cases_file = str(HERE / "dual_dialect_cases.txt")
     if "--cases-file" in args:
@@ -50,7 +68,7 @@ def main():
         cases_file = args[i + 1]
         del args[i:i + 2]
     if "--config" not in args:
-        args += ["--config", str(HERE / "sr-pg.conf")]
+        args += ["--config", make_config()]
     if any(a in ("-d", "--dir", "-l", "--list") or a.startswith("--dir=") for a in args):
         return run_once(args)
     # Each run.py pass is a separate process because it initialises global state and calls sys.exit.

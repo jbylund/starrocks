@@ -123,6 +123,7 @@ def burst(p, rounds):
 
 
 def main():
+    config.apply_instance_arg()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--load", action="store_true")
     ap.add_argument("--rows", type=int, default=1_000_000)

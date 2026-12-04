@@ -4,6 +4,11 @@
 #   --output DIR   build output holding fe/ (default: $STARROCKS_OUTPUT or <repo>/output)
 #   --pg           start the observer with com.starrocks.pg.StarRocksFE (needs WS1 in the build)
 set -euo pipefail
+ARGS=()
+while [ $# -gt 0 ]; do   # --instance must be seen before env.sh is sourced
+    if [ "$1" = --instance ]; then export FEPG_INSTANCE=$2; set -- "${@:3}"; else ARGS+=("$1"); set -- "${@:2}"; fi
+done
+set -- "${ARGS[@]+"${ARGS[@]}"}"
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 
 while [ $# -gt 0 ]; do
@@ -37,7 +42,7 @@ alive_count() { # alive_count <SHOW statement> -> number of rows whose Alive col
 }
 
 "${DC[@]}" up -d postgres fe-leader
-wait_for "leader FE healthy" 300 bash -c "[ \"\$(docker inspect -f '{{.State.Health.Status}}' fepg-ws5-fe-leader)\" = healthy ]"
+wait_for "leader FE healthy" 300 bash -c "[ \"\$(docker inspect -f '{{.State.Health.Status}}' fepg-$FEPG_INSTANCE-fe-leader)\" = healthy ]"
 
 # Register nodes first (the way the operator does), then start them.
 fepg_sql -e "ALTER SYSTEM ADD FOLLOWER \"$FEPG_IP_FOLLOWER:9010\""
@@ -47,13 +52,13 @@ fepg_sql -e "ALTER SYSTEM ADD BACKEND \"$FEPG_IP_BE:9050\""
 
 wait_for "3 frontends alive" 300 bash -c "[ \"\$($(declare -f fepg_sql alive_count); alive_count 'SHOW FRONTENDS')\" = 3 ]"
 wait_for "backend alive" 300 bash -c "[ \"\$($(declare -f fepg_sql alive_count); alive_count 'SHOW BACKENDS')\" = 1 ]"
-wait_for "postgres healthy" 60 bash -c "[ \"\$(docker inspect -f '{{.State.Health.Status}}' fepg-ws5-postgres)\" = healthy ]"
+wait_for "postgres healthy" 60 bash -c "[ \"\$(docker inspect -f '{{.State.Health.Status}}' fepg-$FEPG_INSTANCE-postgres)\" = healthy ]"
 # The cluster is ready when the observer answers on its own MySQL port too.
-wait_for "observer MySQL port" 120 docker exec fepg-ws5-fe-observer mysql -h127.0.0.1 -P9030 -uroot -e 'select 1'
+wait_for "observer MySQL port" 120 docker exec fepg-$FEPG_INSTANCE-fe-observer mysql -h127.0.0.1 -P9030 -uroot -e 'select 1'
 
 cat <<MSG
 
-fepg-ws5 cluster is up.
+fepg-$FEPG_INSTANCE cluster is up.
   leader   mysql 127.0.0.1:$FEPG_PORT_LEADER_MYSQL   http $FEPG_PORT_LEADER_HTTP
   follower mysql 127.0.0.1:$FEPG_PORT_FOLLOWER_MYSQL   http $FEPG_PORT_FOLLOWER_HTTP
   observer mysql 127.0.0.1:$FEPG_PORT_OBSERVER_MYSQL   http $FEPG_PORT_OBSERVER_HTTP   pg 127.0.0.1:$FEPG_PORT_OBSERVER_PG (needs --pg)
