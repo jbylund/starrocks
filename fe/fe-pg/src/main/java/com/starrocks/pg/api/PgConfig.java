@@ -46,7 +46,7 @@ public final class PgConfig {
             PG_PORT, "5432",
             PG_REQUIRE_TLS, "true",
             PG_IO_THREADS, "4",
-            PG_SERVER_VERSION, "14.0",
+            PG_SERVER_VERSION, "18.4",
             PG_PORTAL_BUFFER_BYTES, String.valueOf(64L << 20),
             PG_MAX_STATEMENT_BYTES, String.valueOf(16L << 20),
             PG_CATALOG_CACHE_TTL_MS, "5000",

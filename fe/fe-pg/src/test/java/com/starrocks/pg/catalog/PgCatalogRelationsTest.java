@@ -195,7 +195,7 @@ public class PgCatalogRelationsTest extends PgCatalogTestBase {
         Assertions.assertTrue(column("pg_proc", procs, "proname").contains("format_type"));
         List<Object[]> settings = rows("pg_settings", s);
         Assertions.assertTrue(column("pg_settings", settings, "name").contains("TimeZone"));
-        Assertions.assertEquals("14.0", get("pg_settings", find("pg_settings", settings, "name", "server_version"),
+        Assertions.assertEquals("18.4", get("pg_settings", find("pg_settings", settings, "name", "server_version"),
                 "setting"));
     }
 

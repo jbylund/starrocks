@@ -54,7 +54,7 @@ fe-pg 读取 `$STARROCKS_HOME` 下的 `conf/pg.conf`。格式与 `fe.conf` 相�
 | `pg_ssl_cert` | 未设置 | TLS 使用的 PEM 证书文件。`pg_ssl_cert` 和 `pg_ssl_key` 均未设置时，fe-pg 复用 FE 的 SSL keystore。 |
 | `pg_ssl_key` | 未设置 | TLS 使用的 PEM 私钥文件。 |
 | `pg_io_threads` | `4` | 监听器的 I/O 工作线程数。 |
-| `pg_server_version` | `14.0` | 作为 `server_version` 报告给客户端的版本字符串。 |
+| `pg_server_version` | `18.4` | 作为 `server_version` 报告给客户端的版本字符串。 |
 | `pg_portal_buffer_bytes` | `67108864`（64 MiB） | 客户端分批获取结果时，单个 portal 结果缓冲区的最大大小。 |
 | `pg_max_statement_bytes` | `16777216`（16 MiB） | 单条语句的最大大小。 |
 | `pg_catalog_cache_ttl_ms` | `5000` | 会话缓存 `pg_catalog` 列表的时间，单位为毫秒。 |
