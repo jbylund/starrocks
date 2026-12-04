@@ -24,7 +24,14 @@ import com.starrocks.pg.sql.proto.PgQuery;
 import com.starrocks.qe.ConnectContext;
 import com.starrocks.qe.SessionVariable;
 import com.starrocks.sql.ast.OriginStatement;
+import com.starrocks.sql.ast.QueryStatement;
+import com.starrocks.sql.ast.SelectList;
+import com.starrocks.sql.ast.SelectListItem;
+import com.starrocks.sql.ast.SelectRelation;
 import com.starrocks.sql.ast.StatementBase;
+import com.starrocks.sql.ast.ValuesRelation;
+import com.starrocks.sql.ast.expression.FunctionCallExpr;
+import com.starrocks.sql.ast.expression.StringLiteral;
 import com.starrocks.sql.parser.ParsingException;
 import com.starrocks.sql.parser.SqlDialectParser;
 
@@ -76,6 +83,19 @@ public final class PgDialectParser implements SqlDialectParser {
         return result;
     }
 
+    /** {@code SHOW name} is {@code SELECT current_setting('name') AS name}, answered by the PG catalog provider. */
+    private static StatementBase showSetting(String name, String text) {
+        if (name.equalsIgnoreCase("all")) {
+            throw PgParsingException.unsupported("SHOW ALL");
+        }
+        SelectList list = new SelectList();
+        list.addItem(new SelectListItem(new FunctionCallExpr("current_setting", List.of(new StringLiteral(name))), name));
+        SelectRelation select = new SelectRelation(list, ValuesRelation.newDualRelation(), null, null, null);
+        QueryStatement show = new QueryStatement(select);
+        show.setOrigStmt(new OriginStatement(text, 0));
+        return show;
+    }
+
     private static StatementBase buildOne(PgParser.Statement s, String sql, int index, PgSession session,
                                           SessionVariable sessionVariable) {
         PgQuery.Node node = s.node();
@@ -94,8 +114,7 @@ public final class PgDialectParser implements SqlDialectParser {
                 throw PgParsingException.unsupported(s.text().split("\\s+", 2)[0].toUpperCase());
             }
             case VARIABLE_SHOW_STMT:
-                throw PgParsingException.of("42601", "SHOW " + node.getVariableShowStmt().getName()
-                        + " is not a PostgreSQL setting; StarRocks SHOW statements are not available in this dialect");
+                return showSetting(node.getVariableShowStmt().getName(), s.text());
             default:
                 break;
         }

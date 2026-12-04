@@ -511,12 +511,19 @@ final class PgExprBuilder {
             throw PgParsingException.unsupported("dividing by or into an interval");
         }
         ArithmeticExpr.Operator op = st.divideOperator();
-        if (left instanceof IntLiteral && right instanceof IntLiteral) {
+        if (isIntegerConstant(left) && isIntegerConstant(right)) {
             op = ArithmeticExpr.Operator.INT_DIVIDE;
         }
         ArithmeticExpr e = new ArithmeticExpr(op, left, right);
         st.divisions.add(e);
         return e;
+    }
+
+    /** An integer literal, or integer division of such; known to be integer without analysis. */
+    private static boolean isIntegerConstant(Expr e) {
+        return e instanceof IntLiteral || e instanceof ArithmeticExpr a
+                && a.getOp() == ArithmeticExpr.Operator.INT_DIVIDE && isIntegerConstant(a.getChild(0))
+                && isIntegerConstant(a.getChild(1));
     }
 
     /** {@code x = ANY (array)} and {@code x <> ALL (array)}. */
@@ -533,6 +540,12 @@ final class PgExprBuilder {
         if (arrayNode.getNodeCase() == PgQuery.Node.NodeCase.A_ARRAY_EXPR
                 && arrayNode.getAArrayExpr().getElementsCount() > 0) {
             return new InPredicate(left, buildAll(arrayNode.getAArrayExpr().getElementsList()), !any);
+        }
+        if (arrayNode.getNodeCase() == PgQuery.Node.NodeCase.A_CONST && arrayNode.getAConst().hasSval()) {
+            List<Expr> items = arrayItems(arrayNode.getAConst().getSval().getSval());
+            if (items != null && !items.isEmpty()) {
+                return new InPredicate(left, items, !any);
+            }
         }
         Expr contains = new FunctionCallExpr("array_contains", List.of(build(arrayNode), left));
         return any ? contains : not(contains);
@@ -625,7 +638,37 @@ final class PgExprBuilder {
                 return array;
             }
         }
-        return new CastExpr(new TypeDef(target), build(tc.getArg()));
+        if (target.isBoolean() && tc.getArg().getNodeCase() == PgQuery.Node.NodeCase.A_CONST
+                && tc.getArg().getAConst().hasSval()) {
+            return new BoolLiteral(pgBoolean(tc.getArg().getAConst().getSval().getSval()));
+        }
+        Expr arg = build(tc.getArg());
+        if (target.isFixedPointType() && !(arg instanceof StringLiteral) && !(arg instanceof IntLiteral)) {
+            // PG rounds a fractional value when it casts to an integer, StarRocks truncates; the type pass decides
+            int index = st.intCasts.size();
+            CastExpr cast = new CastExpr(new TypeDef(target), arg);
+            st.intCasts.add(cast);
+            if (st.roundCasts.contains(index)) {
+                cast = new CastExpr(new TypeDef(target), new FunctionCallExpr("round", List.of(arg)));
+                st.intCasts.set(index, cast);
+            }
+            return cast;
+        }
+        return new CastExpr(new TypeDef(target), arg);
+    }
+
+    /** PG's boolean input: any unambiguous prefix of true, false, yes, no, on, off, and 1 and 0. */
+    private static boolean pgBoolean(String text) {
+        String t = text.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!t.isEmpty()) {
+            if ("true".startsWith(t) || "yes".startsWith(t) || t.equals("1") || (t.length() >= 2 && "on".startsWith(t))) {
+                return true;
+            }
+            if ("false".startsWith(t) || "no".startsWith(t) || t.equals("0") || (t.length() >= 2 && "off".startsWith(t))) {
+                return false;
+            }
+        }
+        throw PgParsingException.of("22P02", "invalid input syntax for type boolean: \"" + text + "\"");
     }
 
     private static boolean isTextType(String name) {
@@ -634,6 +677,15 @@ final class PgExprBuilder {
 
     /** {@code '{1,2,3}'::int[]} becomes {@code CAST(ARRAY[1,2,3] AS ARRAY<INT>)}; null when the text is not simple. */
     private static Expr arrayLiteral(String text, com.starrocks.type.ArrayType target) {
+        List<Expr> items = arrayItems(text);
+        if (items == null) {
+            return null;
+        }
+        return new CastExpr(new TypeDef(target), new ArrayExpr(null, items));
+    }
+
+    /** The elements of a simple PG array literal such as {@code {1,2,3}} as string literals; null when it is not simple. */
+    private static List<Expr> arrayItems(String text) {
         String t = text.trim();
         if (!t.startsWith("{") || !t.endsWith("}") || t.indexOf('{', 1) >= 0 || t.contains("\"") || t.contains("\\")) {
             return null;
@@ -646,8 +698,7 @@ final class PgExprBuilder {
                 items.add(p.equalsIgnoreCase("null") ? new NullLiteral() : new StringLiteral(p));
             }
         }
-        Expr array = new ArrayExpr(null, items);
-        return new CastExpr(new TypeDef(target), array);
+        return items;
     }
 
     private Expr regCast(String regType, Expr argument) {

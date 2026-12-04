@@ -34,6 +34,10 @@ final class PgBuildState {
     final long sqlMode;
     /** Indexes of the {@code /} operators to build as integer division. */
     final Set<Integer> intDivide;
+    /** Indexes of the casts to an integer type whose operand is fractional: they round, as in PG. */
+    final Set<Integer> roundCasts;
+    /** Every such cast built in this round, in build order. */
+    final List<com.starrocks.sql.ast.expression.CastExpr> intCasts = new ArrayList<>();
     /** Every {@code /} built in this round, in build order. */
     final List<ArithmeticExpr> divisions = new ArrayList<>();
     /** Expressions with a {@code $n} among their direct operands, for parameter type inference. */
@@ -45,10 +49,11 @@ final class PgBuildState {
     final PgQueryBuilder queries;
     final PgStatementBuilder statements;
 
-    PgBuildState(PgSession session, long sqlMode, Set<Integer> intDivide) {
+    PgBuildState(PgSession session, long sqlMode, Set<Integer> intDivide, Set<Integer> roundCasts) {
         this.session = session;
         this.sqlMode = sqlMode;
         this.intDivide = intDivide == null ? new HashSet<>() : intDivide;
+        this.roundCasts = roundCasts == null ? new HashSet<>() : roundCasts;
         this.exprs = new PgExprBuilder(this);
         this.queries = new PgQueryBuilder(this);
         this.statements = new PgStatementBuilder(this);
@@ -61,6 +66,6 @@ final class PgBuildState {
     }
 
     boolean hasDivision() {
-        return !divisions.isEmpty();
+        return !divisions.isEmpty() || !intCasts.isEmpty();
     }
 }

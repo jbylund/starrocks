@@ -79,4 +79,4 @@ select 1 from where
 >>> ERROR 42601 syntax error at or near "where"
 ----
 show tables
->>> ERROR 42601 SHOW tables is not a PostgreSQL setting; StarRocks SHOW statements are not available in this dialect
+>>> SELECT current_setting('tables') AS `tables`

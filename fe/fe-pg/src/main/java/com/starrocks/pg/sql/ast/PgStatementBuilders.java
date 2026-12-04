@@ -56,7 +56,8 @@ public final class PgStatementBuilders {
 
     public static Built buildWithParameters(PgQuery.Node node, String text, PgSession session, long sqlMode) {
         Set<Integer> intDivide = new HashSet<>();
-        PgBuildState state = new PgBuildState(session, sqlMode, intDivide);
+        Set<Integer> roundCasts = new HashSet<>();
+        PgBuildState state = new PgBuildState(session, sqlMode, intDivide, roundCasts);
         StatementBase statement = state.statements.build(node, text);
         Built first = new Built(statement, state.maxParam, state.parameterParents);
         ConnectContext ctx = session.context();
@@ -65,7 +66,7 @@ public final class PgStatementBuilders {
             return first;
         }
         for (int round = 0; round < MAX_ROUNDS; round++) {
-            PgBuildState probe = new PgBuildState(session, sqlMode, new HashSet<>(intDivide));
+            PgBuildState probe = new PgBuildState(session, sqlMode, new HashSet<>(intDivide), new HashSet<>(roundCasts));
             StatementBase copy = probe.statements.build(node, text);
             try {
                 CompatAnalyzer.analyze(copy, ctx);
@@ -82,14 +83,23 @@ public final class PgStatementBuilders {
                     changed = true;
                 }
             }
+            for (int i = 0; i < probe.intCasts.size(); i++) {
+                com.starrocks.sql.ast.expression.Expr operand = probe.intCasts.get(i).getChild(0);
+                if (!roundCasts.contains(i) && operand.getType() != null
+                        && (operand.getType().isDecimalV2() || operand.getType().isDecimalV3()
+                        || operand.getType().isFloatingPointType())) {
+                    roundCasts.add(i);
+                    changed = true;
+                }
+            }
             if (!changed) {
                 break;
             }
         }
-        if (intDivide.isEmpty()) {
+        if (intDivide.isEmpty() && roundCasts.isEmpty()) {
             return first;
         }
-        PgBuildState last = new PgBuildState(session, sqlMode, intDivide);
+        PgBuildState last = new PgBuildState(session, sqlMode, intDivide, roundCasts);
         StatementBase rebuilt = last.statements.build(node, text);
         return new Built(rebuilt, last.maxParam, last.parameterParents);
     }

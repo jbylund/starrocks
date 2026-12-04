@@ -5,7 +5,7 @@ FROM `t`
 select substring(a from 1 for 2), substring(a, 2), position('x' in a), overlay(a placing 'x' from 1 for 1) from t
 >>> ERROR 0A000 overlay() is not supported
 ----
-select abs(a), ceil(a), floor(a), round(a), round(a, 2), trunc(a), sqrt(a), power(a, 2), mod(a, 2), div(a, 2), sign(a), ln(a), log(a), log(2, a), exp(a), pi() from t
+select pg_sleep(1), abs(a), ceil(a), floor(a), round(a), round(a, 2), trunc(a), sqrt(a), power(a, 2), mod(a, 2), div(a, 2), sign(a), ln(a), log(a), log(2, a), exp(a), pi() from t
 >>> SELECT abs(`a`) AS `abs`, ceil(`a`) AS `ceil`, floor(`a`) AS `floor`, round(`a`) AS `round`, round(`a`, 2) AS `round`, truncate(`a`, 0) AS `trunc`, sqrt(`a`) AS `sqrt`, pow(`a`, 2) AS `power`, mod(`a`, 2) AS `mod`, `a` DIV 2 AS `div`, sign(`a`) AS `sign`, ln(`a`) AS `ln`, log10(`a`) AS `log`, log(2, `a`) AS `log`, exp(`a`) AS `exp`, pi() AS `pi`
 FROM `t`
 ----
@@ -25,7 +25,7 @@ select a at time zone 'UTC', timezone('UTC', a) from t
 >>> SELECT convert_tz(`a`, @@SESSION.time_zone, 'UTC') AS `timezone`, convert_tz(`a`, @@SESSION.time_zone, 'UTC') AS `timezone`
 FROM `t`
 ----
-select concat(a, b), concat_ws(',', a, b), left(a, 2), right(a, 2), repeat(a, 2), reverse(a), lpad(a, 5, 'x'), rpad(a, 5), md5(a) from t
+select concat(a, b), concat_ws(',', a, b), left(a, 2), right(a, 2), repeat(a, 2), reverse(a), lpad(a, 5, 'x'), rpad(a, 5, 'y'), md5(a) from t
 >>> SELECT concat(`a`, `b`) AS `concat`, concat_ws(',', `a`, `b`) AS `concat_ws`, left(`a`, 2) AS `left`, right(`a`, 2) AS `right`, repeat(`a`, 2) AS `repeat`, reverse(`a`) AS `reverse`, lpad(`a`, 5, 'x') AS `lpad`, rpad(`a`, 5) AS `rpad`, md5(`a`) AS `md5`
 FROM `t`
 ----

@@ -11,7 +11,7 @@ WHERE (`u`.`age` > 21) AND (`u`.`name` LIKE 'a%') ORDER BY `u`.`id` DESC NULLS F
 ----
 select id from users order by name nulls last
 >>> SELECT `id`
-FROM `users` ORDER BY `name` ASC NULLS LAST 
+FROM `users` ORDER BY `name` ASC NULLS LAST
 ----
 select "Id", Name from "Users"
 >>> SELECT `Id`, `name`
@@ -21,7 +21,7 @@ select a, count(*) from t group by a having count(*) > 1 order by 2
 >>> SELECT `a`, count(*) AS `count`
 FROM `t`
 GROUP BY `a`
-HAVING (count(*)) > 1 ORDER BY 2 ASC NULLS LAST 
+HAVING (count(*)) > 1 ORDER BY 2 ASC NULLS LAST
 ----
 select distinct a, b from t
 >>> SELECT DISTINCT `a`, `b`
@@ -33,7 +33,7 @@ FROM `a` INNER JOIN `b` ON `a`.`id` = `b`.`id` LEFT OUTER JOIN `c` USING (`id`)
 ----
 select * from a cross join b
 >>> SELECT *
-FROM `a` CROSS JOIN `b` 
+FROM `a` CROSS JOIN `b`
 ----
 select * from (select 1 as x) s
 >>> SELECT *
@@ -104,3 +104,12 @@ select 1 /* c */ -- trailing
 ----
 select 1 from
 >>> ERROR 42601 syntax error at end of input
+----
+select id from t order by id offset 20
+>>> SELECT `id`
+FROM `t` ORDER BY `id` ASC NULLS LAST  LIMIT 20, 4611686018427387903
+----
+select id from t where city = any ('{Boston,Tokyo}')
+>>> SELECT `id`
+FROM `t`
+WHERE `city` IN ('Boston', 'Tokyo')

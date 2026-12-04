@@ -401,12 +401,12 @@ final class PgQueryBuilder {
             return null;
         }
         if ((limit == null || limit instanceof LiteralExpr) && (offset == null || offset instanceof LiteralExpr)) {
-            long lim = limit == null ? Long.MAX_VALUE : ((LiteralExpr) limit).getLongValue();
+            long lim = limit == null ? Long.MAX_VALUE / 2 : ((LiteralExpr) limit).getLongValue();
             long off = offset == null ? 0 : ((LiteralExpr) offset).getLongValue();
             return new LimitElement(off, lim);
         }
         return new LimitElement(offset == null ? new IntLiteral(0) : offset,
-                limit == null ? new IntLiteral(Long.MAX_VALUE) : limit, NodePosition.ZERO);
+                limit == null ? new IntLiteral(Long.MAX_VALUE / 2) : limit, NodePosition.ZERO);
     }
 
     /** {@code LIMIT '5'::int4}, which is how a bound parameter arrives, is {@code LIMIT 5}. */

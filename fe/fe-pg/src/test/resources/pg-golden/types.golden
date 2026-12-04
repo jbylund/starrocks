@@ -44,3 +44,13 @@ select b'101'
 ----
 select x'ff'
 >>> ERROR 0A000 bit string literals is not supported
+----
+select 'true'::boolean, 'f'::boolean, 'Yes'::bool, 'o'::boolean
+>>> ERROR 22P02 invalid input syntax for type boolean: "o"
+----
+select 'maybe'::boolean
+>>> ERROR 22P02 invalid input syntax for type boolean: "maybe"
+----
+select amount::int, id::bigint, 5::int from t
+>>> SELECT CAST(`amount` AS INT) AS `amount`, CAST(`id` AS BIGINT) AS `id`, CAST(5 AS INT) AS `int4`
+FROM `t`

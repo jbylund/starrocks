@@ -150,7 +150,7 @@ public class PgGoldenTest {
         sv.setSqlDialect("postgres");
         try {
             List<StatementBase> stmts = SqlParser.parse(pg, sv);
-            return stmts.stream().map(PgGoldenTest::render).collect(Collectors.joining(";\n"));
+            return stmts.stream().map(PgGoldenTest::render).collect(Collectors.joining(";\n")).stripTrailing();
         } catch (PgParsingException e) {
             return "ERROR " + e.sqlState() + " " + e.getMessage().replaceFirst("^\\[pg:[0-9A-Z]{5}(@\\d+)?\\] ", "");
         } catch (RuntimeException e) {

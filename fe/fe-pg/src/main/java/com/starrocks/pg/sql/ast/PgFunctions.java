@@ -49,6 +49,7 @@ final class PgFunctions {
             Map.entry("strpos", "instr"),
             Map.entry("btrim", "trim"),
             Map.entry("random", "rand"),
+            Map.entry("pg_sleep", "sleep"),
             Map.entry("ceiling", "ceil"),
             Map.entry("power", "pow"),
             Map.entry("array_cat", "array_concat"),
