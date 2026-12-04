@@ -195,16 +195,19 @@ public final class PgStartup {
             metrics.authFailed();
             return fatal(channel, out, refusal.get().sqlState(), refusal.get().message());
         }
-        // cleartext password
-        out.begin('R').int4(3).end();
-        out.flush();
-        String password = readPassword(channel);
-        if (password == null) {
-            metrics.startupFailed();
-            return false;
+        // libpq never sends an empty password, so an account without a password is let in without the prompt,
+        // exactly as the MySQL port does. Any other account is asked for a cleartext password.
+        Optional<String> authFailure = CompatWireStartup.authenticatePassword(ctx, user, "", channel.getRemoteIp());
+        if (authFailure.isPresent()) {
+            out.begin('R').int4(3).end();
+            out.flush();
+            String password = readPassword(channel);
+            if (password == null) {
+                metrics.startupFailed();
+                return false;
+            }
+            authFailure = CompatWireStartup.authenticatePassword(ctx, user, password, channel.getRemoteIp());
         }
-        Optional<String> authFailure = CompatWireStartup.authenticatePassword(ctx, user, password,
-                channel.getRemoteIp());
         if (authFailure.isPresent()) {
             metrics.authFailed();
             LOG.info("PG login failed for user {} from {}: {}", user, channel.remoteAddress(),
@@ -307,7 +310,10 @@ public final class PgStartup {
             throws DdlException {
         String database = params.get("database");
         String user = params.get("user");
-        List<String> catalogs = CompatMetadata.listCatalogs();
+        List<String> catalogs = new java.util.ArrayList<>(CompatMetadata.listCatalogs());
+        if (catalogs.stream().noneMatch("default_catalog"::equalsIgnoreCase)) {
+            catalogs.add("default_catalog");   // the internal catalog is not in CatalogMgr.getCatalogs()
+        }
         String catalog = null;
         if (database != null && !database.isEmpty()) {
             for (String c : catalogs) {

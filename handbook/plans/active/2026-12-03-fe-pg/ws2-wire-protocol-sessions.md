@@ -189,7 +189,7 @@ PG statements run through `ConnectProcessor`, so they get the stock audit entrie
 - [x] Byte-level protocol tests, plus a fuzz target on the message reader (unit tests done; `deferred`: fuzz target in CI)
 
 - [ ] `deferred`: COPY, FunctionCall, fuzz CI, benchmark gate, PG array literal text output
-- [ ] End-to-end verification against a running cluster (psql, pgJDBC, psycopg, smoke, differential): pending the WS1 main class merge
+- [x] End-to-end verification on the `ws2` test cluster (2026-12-04): psql, pgJDBC, psycopg 3 and psycopg2 connect, query and bind parameters; cancel verified from psql, psycopg 3 and psycopg2 (57014 in about 2 s, session reusable); TLS with a self-signed PEM cert and `sslmode=require`; smoke M2 14 passed, 8 xfail (M3), 8 failed only for WS3/WS4 reasons; differential 56 of 59 identical in simple and in extended mode, and the 3 others fail the same way on the MySQL port (BE error)
 
 ## Acceptance Criteria
 
@@ -217,3 +217,6 @@ PG statements run through `ConnectProcessor`, so they get the stock audit entrie
 - 2026-12-03: Error mapping order: `[pg:SSSSS@N]` marker, StarRocks error number, message patterns (many analyzer errors have code 1064 and no number; parse errors map to 42601), MySQL SQLSTATE, then XX000.
 - 2026-12-03: The adapter re-encode cost was not measured in this pass; the benchmark gate is `deferred`.
 - 2026-12-03: Core calls the wire package may not import go through new files `CompatWireMetrics` and `CompatWireStartup`, and `PgReadListener.create`; no WS1 facade was edited.
+- 2026-12-04: An account without a password is let in without the cleartext password prompt (the server first tries an empty password), because libpq never sends an empty password. Accounts with a password get `AuthenticationCleartextPassword`. `pg_require_tls=true` still refuses plain connections first.
+- 2026-12-04: `default_catalog` is always a valid startup database name: `CatalogMgr.getCatalogs()` does not list the internal catalog.
+- 2026-12-04: Messages from real analyzer errors are mapped by pattern: no matching function 42883, no database selected 3D000 (also arrives as code 1046).
