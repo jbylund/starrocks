@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package com.starrocks.pg.sql.build;
+package com.starrocks.pg.sql.ast;
 
 import com.starrocks.pg.api.PgSession;
 import com.starrocks.pg.compat.CompatAnalyzer;

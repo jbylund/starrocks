@@ -16,7 +16,7 @@ package com.starrocks.pg.sql;
 import com.starrocks.pg.api.Kind;
 import com.starrocks.pg.api.PgCommandTag;
 import com.starrocks.pg.api.PgSqlException;
-import com.starrocks.pg.sql.build.PgStatementNames;
+import com.starrocks.pg.sql.ast.PgStatementNames;
 import com.starrocks.pg.sql.proto.PgQuery;
 
 /**

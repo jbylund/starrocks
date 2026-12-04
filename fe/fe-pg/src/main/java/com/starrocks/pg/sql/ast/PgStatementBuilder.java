@@ -11,7 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 
-package com.starrocks.pg.sql.build;
+package com.starrocks.pg.sql.ast;
 
 import com.google.common.collect.Maps;
 import com.starrocks.pg.sql.parse.PgQueryNative;
