@@ -255,6 +255,13 @@ final class PgExprBuilder {
         if (parts.get(parts.size() - 1).equals("*")) {
             throw PgParsingException.unsupported("* inside an expression");
         }
+        if (parts.size() == 3) {
+            // schema.table.column against a catalog relation that was substituted and is known by its table name only
+            String alias = st.catalogAliases.get((parts.get(0) + "." + parts.get(1)).toLowerCase(java.util.Locale.ROOT));
+            if (alias != null) {
+                parts = List.of(alias, parts.get(2));
+            }
+        }
         return new SlotRef(QualifiedName.of(parts));
     }
 
@@ -345,9 +352,86 @@ final class PgExprBuilder {
     private Expr likePattern(PgQuery.Node rexpr) {
         if (rexpr.getNodeCase() == PgQuery.Node.NodeCase.FUNC_CALL
                 && PgFunctions.lastName(rexpr.getFuncCall()).equals("like_escape")) {
-            throw PgParsingException.unsupported("LIKE ... ESCAPE");
+            PgQuery.FuncCall call = rexpr.getFuncCall();
+            Expr pattern = build(call.getArgs(0));
+            Expr escape = build(call.getArgs(1));
+            return likeEscape(pattern, escape);
         }
         return build(rexpr);
+    }
+
+    /**
+     * StarRocks escapes with a backslash and has no ESCAPE clause. With the escape character {@code c}, {@code cX} is a
+     * literal {@code X} and a backslash is an ordinary character in PG; the pattern is rewritten to the backslash form.
+     */
+    private static Expr likeEscape(Expr pattern, Expr escape) {
+        if (!(escape instanceof StringLiteral esc) || esc.getValue().length() > 1) {
+            throw PgParsingException.unsupported("LIKE ... ESCAPE with an escape that is not a single character");
+        }
+        String c = esc.getValue();
+        if (c.equals("\\")) {
+            return pattern;
+        }
+        if (c.isEmpty()) {
+            // no escape character: every backslash is an ordinary character
+            return new FunctionCallExpr("replace", List.of(pattern, new StringLiteral("\\"), new StringLiteral("\\\\")));
+        }
+        if (pattern instanceof StringLiteral p) {
+            StringBuilder out = new StringBuilder();
+            String text = p.getValue();
+            for (int i = 0; i < text.length(); i++) {
+                char ch = text.charAt(i);
+                if (text.startsWith(c, i)) {
+                    if (i + 1 < text.length()) {
+                        i++;
+                        char literal = text.charAt(i);
+                        if (literal == '%' || literal == '_' || literal == '\\') {
+                            out.append('\\');
+                        }
+                        out.append(literal);
+                    }
+                } else if (ch == '\\') {
+                    out.append("\\\\");
+                } else {
+                    out.append(ch);
+                }
+            }
+            return new StringLiteral(out.toString());
+        }
+        // not a constant: double the backslashes, mark escaped escapes, turn the escape into a backslash
+        Expr doubled = new FunctionCallExpr("replace", List.of(pattern, new StringLiteral("\\"), new StringLiteral("\\\\")));
+        Expr marked = new FunctionCallExpr("replace", List.of(doubled, new StringLiteral(c + c), new StringLiteral("\u0001")));
+        Expr escaped = new FunctionCallExpr("replace", List.of(marked, new StringLiteral(c), new StringLiteral("\\")));
+        Expr literal = c.equals("%") || c.equals("_") ? new StringLiteral("\\" + c) : new StringLiteral(c);
+        return new FunctionCallExpr("replace", List.of(escaped, new StringLiteral("\u0001"), literal));
+    }
+
+    private static final Pattern INTERVAL_PART = Pattern.compile("([+-]?\\d+(?:\\.\\d+)?)\\s*([a-zA-Z]+)");
+
+    /** The single-unit parts of a constant interval such as {@code '1 day 2 hours'}, or null for any other operand. */
+    private static List<Expr> compoundInterval(PgQuery.Node node) {
+        if (node.getNodeCase() != PgQuery.Node.NodeCase.TYPE_CAST || !PgTypeMapper.isInterval(node.getTypeCast().getTypeName())
+                || node.getTypeCast().getTypeName().getTypmodsCount() > 0
+                || node.getTypeCast().getArg().getNodeCase() != PgQuery.Node.NodeCase.A_CONST
+                || !node.getTypeCast().getArg().getAConst().hasSval()) {
+            return null;
+        }
+        String text = node.getTypeCast().getArg().getAConst().getSval().getSval();
+        if (INTERVAL_TEXT.matcher(text).matches()) {
+            return null;
+        }
+        String rest = INTERVAL_PART.matcher(text).replaceAll("").trim();
+        if (!rest.isEmpty()) {
+            return null;
+        }
+        List<Expr> parts = new ArrayList<>();
+        Matcher m = INTERVAL_PART.matcher(text);
+        while (m.find()) {
+            if (new java.math.BigDecimal(m.group(1)).signum() != 0) {
+                parts.add(intervalLiteral(m.group(1), normalizeUnit(m.group(2))));
+            }
+        }
+        return parts.isEmpty() ? null : parts;
     }
 
     private Expr between(PgQuery.A_Expr e, boolean not, boolean symmetric) {
@@ -376,6 +460,15 @@ final class PgExprBuilder {
             return unary(op, build(e.getRexpr()));
         }
         Expr left = build(e.getLexpr());
+        if ((op.equals("+") || op.equals("-")) && compoundInterval(e.getRexpr()) != null) {
+            // a datetime plus an interval of several units is the datetime plus each unit in turn
+            ArithmeticExpr.Operator arith = op.equals("+") ? ArithmeticExpr.Operator.ADD : ArithmeticExpr.Operator.SUBTRACT;
+            Expr result = left;
+            for (Expr part : compoundInterval(e.getRexpr())) {
+                result = arithmetic(arith, result, part);
+            }
+            return result;
+        }
         Expr right = build(e.getRexpr());
         switch (op) {
             case "+":
@@ -572,8 +665,13 @@ final class PgExprBuilder {
                 }
                 return new InPredicate(build(s.getTestexpr()), new Subquery(query), true);
             }
-            case ARRAY_SUBLINK:
-                throw PgParsingException.unsupported("ARRAY(subquery)");
+            case ARRAY_SUBLINK: {
+                Expr array = PgSubqueryRewriter.arraySubquery(query);
+                if (array == null) {
+                    throw PgParsingException.unsupported("ARRAY(subquery) of this query");
+                }
+                return array;
+            }
             default:
                 throw PgParsingException.unsupported("this subquery form");
         }

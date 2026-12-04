@@ -1,0 +1,399 @@
+// Copyright 2021-present StarRocks, Inc. All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package com.starrocks.pg.sql.ast;
+
+import com.starrocks.catalog.TableName;
+import com.starrocks.sql.ast.JoinOperator;
+import com.starrocks.sql.ast.JoinRelation;
+import com.starrocks.sql.ast.QueryRelation;
+import com.starrocks.sql.ast.QueryStatement;
+import com.starrocks.sql.ast.Relation;
+import com.starrocks.sql.ast.SelectList;
+import com.starrocks.sql.ast.SelectListItem;
+import com.starrocks.sql.ast.SelectRelation;
+import com.starrocks.sql.ast.SubqueryRelation;
+import com.starrocks.sql.ast.TableRelation;
+import com.starrocks.sql.ast.expression.AnalyticExpr;
+import com.starrocks.sql.ast.expression.BinaryPredicate;
+import com.starrocks.sql.ast.expression.BinaryType;
+import com.starrocks.sql.ast.expression.CompoundPredicate;
+import com.starrocks.sql.ast.expression.Expr;
+import com.starrocks.sql.ast.expression.FunctionCallExpr;
+import com.starrocks.sql.ast.expression.SlotRef;
+import com.starrocks.sql.ast.expression.Subquery;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+
+/**
+ * Rewrites the correlated scalar subqueries of a select list that the StarRocks analyzer refuses.
+ *
+ * <p>StarRocks accepts a correlated scalar subquery only when its correlated predicates are equalities between an
+ * inner and an outer expression. PG queries, psql's column listing among them, also correlate through an
+ * outer-only conjunct ({@code AND a.atthasdef}) or a comparison of an inner and an outer column
+ * ({@code a.attcollation <> t.typcollation}). Such a subquery
+ * {@code (SELECT e FROM R WHERE inner AND correlated)} becomes a left join of the select's FROM with the derived table
+ * {@code (SELECT e AS __v, <inner columns of the correlated conjuncts> FROM R WHERE inner)} on the correlated
+ * conjuncts, and the subquery is replaced by {@code __v}. A scalar subquery returns at most one row, so the join
+ * produces the same rows; a subquery that would return several rows would fail in PG and repeats the outer row here.
+ */
+final class PgSubqueryRewriter {
+    private final PgBuildState st;
+
+    PgSubqueryRewriter(PgBuildState st) {
+        this.st = st;
+    }
+
+    SelectRelation rewrite(SelectRelation select) {
+        setReturningFunctions(select);
+        if (select.getRelation() == null) {
+            return select;
+        }
+        expandArrays(select);
+        for (SelectListItem item : select.getSelectList().getItems()) {
+            if (item.getExpr() != null) {
+                item.setExpr(replace(item.getExpr(), e -> e instanceof Subquery sq ? joined(select, sq) : null));
+            }
+        }
+        return select;
+    }
+
+    /**
+     * {@code information_schema._pg_expandarray(arr)} in a select list returns one {@code (x, n)} row per element, which
+     * is how pgJDBC reads the columns of a key. Each distinct array becomes a lateral
+     * {@code unnest(arr, array_generate(1, array_length(arr)))}; {@code (f(arr)).n} is its column {@code n} and a bare
+     * {@code f(arr)} is {@code named_struct('x', x, 'n', n)}.
+     */
+    private void expandArrays(SelectRelation select) {
+        Map<String, String> aliases = new LinkedHashMap<>();
+        for (SelectListItem item : select.getSelectList().getItems()) {
+            if (item.getExpr() == null) {
+                continue;
+            }
+            item.setExpr(replace(item.getExpr(), e -> {
+                if (e instanceof com.starrocks.sql.ast.expression.SubfieldExpr sub && isExpandArray(sub.getChild(0))) {
+                    return new SlotRef(com.starrocks.sql.ast.QualifiedName.of(
+                            List.of(lateral(select, (FunctionCallExpr) sub.getChild(0), aliases),
+                                    sub.getFieldNames().get(0))));
+                }
+                if (isExpandArray(e)) {
+                    String alias = lateral(select, (FunctionCallExpr) e, aliases);
+                    return new FunctionCallExpr("named_struct", List.of(
+                            new com.starrocks.sql.ast.expression.StringLiteral("x"),
+                            new SlotRef(com.starrocks.sql.ast.QualifiedName.of(List.of(alias, "x"))),
+                            new com.starrocks.sql.ast.expression.StringLiteral("n"),
+                            new SlotRef(com.starrocks.sql.ast.QualifiedName.of(List.of(alias, "n")))));
+                }
+                return null;
+            }));
+        }
+    }
+
+    private static final Set<String> SET_RETURNING = Set.of("generate_series", "unnest", "generate_subscripts");
+
+    /**
+     * A set-returning function in a select list ({@code SELECT generate_series(1, 5)}) becomes a lateral table function in
+     * FROM, and its place in the select list the column of that function.
+     */
+    private void setReturningFunctions(SelectRelation select) {
+        Map<String, String> aliases = new LinkedHashMap<>();
+        for (SelectListItem item : select.getSelectList().getItems()) {
+            if (item.getExpr() == null) {
+                continue;
+            }
+            item.setExpr(replace(item.getExpr(), e -> {
+                if (!(e instanceof FunctionCallExpr f) || !SET_RETURNING.contains(f.getFunctionName().toLowerCase(Locale.ROOT))) {
+                    return null;
+                }
+                String name = f.getFunctionName().toLowerCase(Locale.ROOT);
+                String alias = "__pg_f" + (++st.subqueryCount);
+                FunctionCallExpr call = new FunctionCallExpr(name, new ArrayList<>(f.getChildren()));
+                if (name.equals("generate_subscripts")) {
+                    // the subscripts of the array: 1 .. array_length(arr), whatever the dimension argument
+                    call = new FunctionCallExpr("generate_series", List.of(new com.starrocks.sql.ast.expression.IntLiteral(1),
+                            new FunctionCallExpr("array_length", List.of(f.getChild(0)))));
+                }
+                com.starrocks.sql.ast.TableFunctionRelation relation = new com.starrocks.sql.ast.TableFunctionRelation(call);
+                relation.setAlias(new TableName(null, alias));
+                relation.setColumnOutputNames(List.of(name));
+                Relation from = select.getRelation();
+                select.setRelation(new JoinRelation(JoinOperator.CROSS_JOIN, from, relation, null, true));
+                aliases.put(alias, name);
+                return new SlotRef(com.starrocks.sql.ast.QualifiedName.of(List.of(alias, name)));
+            }));
+        }
+    }
+
+    private static boolean isExpandArray(Expr e) {
+        return e instanceof FunctionCallExpr f && "_pg_expandarray".equalsIgnoreCase(f.getFunctionName());
+    }
+
+    private String lateral(SelectRelation select, FunctionCallExpr call, Map<String, String> aliases) {
+        String key = call.getChild(0).toString();
+        String existing = aliases.get(key);
+        if (existing != null) {
+            return existing;
+        }
+        String alias = "__pg_x" + (++st.subqueryCount);
+        Expr array = call.getChild(0);
+        Expr indexes = new FunctionCallExpr("array_generate", List.of(new com.starrocks.sql.ast.expression.IntLiteral(1),
+                new FunctionCallExpr("array_length", List.of(array.clone()))));
+        com.starrocks.sql.ast.TableFunctionRelation unnest = new com.starrocks.sql.ast.TableFunctionRelation(
+                new FunctionCallExpr("unnest", List.of(array.clone(), indexes)));
+        unnest.setAlias(new TableName(null, alias));
+        unnest.setColumnOutputNames(List.of("x", "n"));
+        select.setRelation(new JoinRelation(JoinOperator.CROSS_JOIN, select.getRelation(), unnest, null, true));
+        aliases.put(key, alias);
+        return alias;
+    }
+
+    private static Expr replace(Expr e, Function<Expr, Expr> f) {
+        Expr replacement = f.apply(e);
+        if (replacement != null) {
+            return replacement;
+        }
+        for (int i = 0; i < e.getChildren().size(); i++) {
+            Expr child = e.getChild(i);
+            Expr changed = replace(child, f);
+            if (changed != child) {
+                e.setChild(i, changed);
+            }
+        }
+        return e;
+    }
+
+    /** The replacement for the subquery, or null to leave it alone. */
+    private Expr joined(SelectRelation outer, Subquery sq) {
+        QueryRelation q = sq.getQueryStatement().getQueryRelation();
+        if (!(q instanceof SelectRelation inner) || !simple(inner)) {
+            return null;
+        }
+        Set<String> innerNames = new HashSet<>();
+        names(inner.getRelation(), innerNames);
+        List<Expr> innerOnly = new ArrayList<>();
+        List<Expr> correlated = new ArrayList<>();
+        boolean needsRewrite = false;
+        for (Expr conjunct : conjuncts(inner.getPredicate())) {
+            int kind = kind(conjunct, innerNames);
+            if (kind == INNER) {
+                innerOnly.add(conjunct);
+            } else {
+                correlated.add(conjunct);
+                needsRewrite |= !isCorrelatedEquality(conjunct, innerNames);
+            }
+        }
+        Expr value = inner.getSelectList().getItems().get(0).getExpr();
+        boolean mixedValue = kind(value, innerNames) != INNER;
+        if (!needsRewrite || mixedValue && hasSubquery(value)) {
+            return null;
+        }
+        int number = ++st.subqueryCount;
+        String alias = "__pg_sq" + number;
+
+        // the inner columns that the correlated conjuncts use become columns of the derived table
+        Map<String, Expr> exposed = new LinkedHashMap<>();
+        List<Expr> on = new ArrayList<>();
+        Function<Expr, Expr> expose = e -> {
+            if (e instanceof SlotRef ref && isInner(ref, innerNames)) {
+                String key = ref.getQualifiedName().toString().toLowerCase(Locale.ROOT);
+                exposed.putIfAbsent(key, ref);
+                int index = new ArrayList<>(exposed.keySet()).indexOf(key);
+                return new SlotRef(com.starrocks.sql.ast.QualifiedName.of(List.of(alias, "__c" + index)));
+            }
+            return null;
+        };
+        for (Expr conjunct : correlated) {
+            on.add(replace(conjunct, expose));
+        }
+        // a value that also reads outer columns is computed outside, from the exposed inner columns; the marker column
+        // keeps "no matching row" a NULL, as it is for the scalar subquery
+        Expr outerValue = mixedValue ? replace(value.clone(), expose) : null;
+        List<SelectListItem> items = new ArrayList<>();
+        items.add(new SelectListItem(mixedValue ? new com.starrocks.sql.ast.expression.IntLiteral(1) : value, "__v"));
+        int index = 0;
+        for (Expr ref : exposed.values()) {
+            items.add(new SelectListItem(ref, "__c" + index++));
+        }
+        SelectRelation derived = new SelectRelation(new SelectList(items, false), inner.getRelation(), and(innerOnly), null,
+                null);
+        SubqueryRelation sub = new SubqueryRelation(new QueryStatement(derived));
+        sub.setAlias(new TableName(null, alias));
+        outer.setRelation(new JoinRelation(JoinOperator.LEFT_OUTER_JOIN, outer.getRelation(), sub, and(on), false));
+        SlotRef result = new SlotRef(com.starrocks.sql.ast.QualifiedName.of(List.of(alias, "__v")));
+        if (!mixedValue) {
+            return result;
+        }
+        return new com.starrocks.sql.ast.expression.CaseExpr(null, List.of(new com.starrocks.sql.ast.expression.CaseWhenClause(
+                new com.starrocks.sql.ast.expression.IsNullPredicate(result, true), outerValue)), null);
+    }
+
+    private static boolean hasSubquery(Expr e) {
+        if (e instanceof Subquery) {
+            return true;
+        }
+        for (Expr child : e.getChildren()) {
+            if (hasSubquery(child)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * {@code ARRAY(SELECT e FROM R WHERE p ORDER BY o)} as {@code (SELECT array_agg(e ORDER BY o) FROM R WHERE p)}; null
+     * when the query is not a plain select. An empty result is NULL here and an empty array in PG.
+     */
+    static Expr arraySubquery(QueryStatement query) {
+        if (!(query.getQueryRelation() instanceof SelectRelation r) || !simple(r, true)) {
+            return null;
+        }
+        SelectListItem item = r.getSelectList().getItems().get(0);
+        Expr value = item.getExpr();
+        List<com.starrocks.sql.ast.OrderByElement> order = new ArrayList<>();
+        List<Expr> args = new ArrayList<>();
+        args.add(value);
+        for (com.starrocks.sql.ast.OrderByElement o : r.getOrderBy()) {
+            Expr key = o.getExpr();
+            if (key instanceof com.starrocks.sql.ast.expression.IntLiteral i && i.getValue() == 1) {
+                key = value;
+            } else if (key instanceof SlotRef ref && ref.getQualifiedName().getParts().size() == 1
+                    && ref.getQualifiedName().getParts().get(0).equalsIgnoreCase(item.getAlias())) {
+                key = value;
+            }
+            order.add(new com.starrocks.sql.ast.OrderByElement(key, o.getIsAsc(), o.getNullsFirstParam()));
+            args.add(key);
+        }
+        r.setOrderBy(new ArrayList<>());
+        FunctionCallExpr agg = new FunctionCallExpr("array_agg",
+                new com.starrocks.sql.ast.expression.FunctionParams(false, args, order));
+        r.getSelectList().setItems(new ArrayList<>(List.of(new SelectListItem(agg, item.getAlias()))));
+        return new Subquery(new QueryStatement(r));
+    }
+
+    private static boolean simple(SelectRelation r) {
+        return simple(r, false);
+    }
+
+    /** One plain select item, no aggregation, grouping or limit (and no ordering unless allowed). */
+    private static boolean simple(SelectRelation r, boolean allowOrder) {
+        if (r.getSelectList().getItems().size() != 1 || r.getSelectList().isDistinct() || r.getGroupBy() != null
+                && !r.getGroupBy().isEmpty() || r.hasGroupByClause() || r.getHaving() != null
+                || r.getLimit() != null || !allowOrder && !r.getOrderBy().isEmpty() || r.getRelation() == null) {
+            return false;
+        }
+        SelectListItem item = r.getSelectList().getItems().get(0);
+        if (item.isStar() || item.getExpr() == null) {
+            return false;
+        }
+        boolean[] unsafe = {false};
+        replace(item.getExpr(), e -> {
+            if (e instanceof AnalyticExpr || e instanceof Subquery
+                    || e instanceof FunctionCallExpr f && PgFunctions.isAggregateName(f.getFunctionName())) {
+                unsafe[0] = true;
+            }
+            return null;
+        });
+        return !unsafe[0];
+    }
+
+    private static final int INNER = 0;
+    private static final int OUTER = 1;
+    private static final int MIXED_OR_OUTER = 2;
+
+    /** Whether the expression uses only inner columns, only outer columns or both (constants count as inner). */
+    private static int kind(Expr e, Set<String> innerNames) {
+        boolean[] seen = new boolean[2];
+        replace(e, x -> {
+            if (x instanceof SlotRef ref) {
+                seen[isInner(ref, innerNames) ? 0 : 1] = true;
+            }
+            return null;
+        });
+        if (seen[1] && seen[0]) {
+            return MIXED_OR_OUTER;
+        }
+        return seen[1] ? OUTER : INNER;
+    }
+
+    private static boolean isInner(SlotRef ref, Set<String> innerNames) {
+        List<String> parts = ref.getQualifiedName().getParts();
+        // an unqualified column is resolved against the subquery first
+        return parts.size() < 2 || innerNames.contains(parts.get(parts.size() - 2).toLowerCase(Locale.ROOT));
+    }
+
+    private static boolean isCorrelatedEquality(Expr e, Set<String> innerNames) {
+        if (!(e instanceof BinaryPredicate p) || p.getOp() != BinaryType.EQ) {
+            return false;
+        }
+        int left = kind(p.getChild(0), innerNames);
+        int right = kind(p.getChild(1), innerNames);
+        boolean leftConstant = !hasSlot(p.getChild(0));
+        boolean rightConstant = !hasSlot(p.getChild(1));
+        return !leftConstant && !rightConstant && left != MIXED_OR_OUTER && right != MIXED_OR_OUTER && left != right;
+    }
+
+    private static boolean hasSlot(Expr e) {
+        boolean[] found = {false};
+        replace(e, x -> {
+            found[0] |= x instanceof SlotRef;
+            return null;
+        });
+        return found[0];
+    }
+
+    private static void names(Relation r, Set<String> out) {
+        if (r instanceof JoinRelation j) {
+            names(j.getLeft(), out);
+            names(j.getRight(), out);
+            return;
+        }
+        TableName name = r.getAlias() != null && r.getAlias().getTbl() != null ? r.getAlias()
+                : r instanceof TableRelation t ? t.getName() : r.getAlias();
+        if (name != null && name.getTbl() != null) {
+            out.add(name.getTbl().toLowerCase(Locale.ROOT));
+        }
+    }
+
+    private static List<Expr> conjuncts(Expr predicate) {
+        List<Expr> result = new ArrayList<>();
+        if (predicate != null) {
+            split(predicate, result);
+        }
+        return result;
+    }
+
+    private static void split(Expr e, List<Expr> out) {
+        if (e instanceof CompoundPredicate c && c.getOp() == CompoundPredicate.Operator.AND) {
+            split(c.getChild(0), out);
+            split(c.getChild(1), out);
+        } else {
+            out.add(e);
+        }
+    }
+
+    private static Expr and(List<Expr> parts) {
+        Expr result = null;
+        for (Expr p : parts) {
+            result = result == null ? p : new CompoundPredicate(CompoundPredicate.Operator.AND, result, p);
+        }
+        return result;
+    }
+}

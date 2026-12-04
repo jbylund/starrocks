@@ -86,6 +86,8 @@ final class PgStatementBuilder {
                 return createView(node.getViewStmt(), text);
             case DROP_STMT:
                 return drop(node.getDropStmt());
+            case CREATE_SCHEMA_STMT:
+                return createSchema(node.getCreateSchemaStmt());
             case EXPLAIN_STMT:
                 return explain(node.getExplainStmt(), text);
             default:
@@ -386,7 +388,35 @@ final class PgStatementBuilder {
         return new int[] {start, stop};
     }
 
+    /** A PG schema is a StarRocks database: {@code CREATE SCHEMA [IF NOT EXISTS] name}. */
+    private static StatementBase createSchema(PgQuery.CreateSchemaStmt s) {
+        if (s.hasAuthrole()) {
+            throw PgParsingException.unsupported("CREATE SCHEMA ... AUTHORIZATION");
+        }
+        if (s.getSchemaEltsCount() > 0) {
+            throw PgParsingException.unsupported("schema elements inside CREATE SCHEMA");
+        }
+        if (s.getSchemaname().isEmpty()) {
+            throw PgParsingException.unsupported("CREATE SCHEMA without a name");
+        }
+        return new com.starrocks.sql.ast.CreateDbStmt(s.getIfNotExists(), s.getSchemaname());
+    }
+
+    /**
+     * {@code DROP SCHEMA [IF EXISTS] name [CASCADE | RESTRICT]} is {@code DROP DATABASE}. StarRocks drops a database with its
+     * tables, so RESTRICT (the PG default) does not fail on a non-empty schema; see the WS3 documented differences.
+     */
+    private static StatementBase dropSchema(PgQuery.DropStmt s) {
+        if (s.getObjectsCount() != 1 || !s.getObjects(0).hasString()) {
+            throw PgParsingException.unsupported("DROP SCHEMA of several schemas in one statement");
+        }
+        return new com.starrocks.sql.ast.DropDbStmt(s.getMissingOk(), s.getObjects(0).getString().getSval(), false);
+    }
+
     private StatementBase drop(PgQuery.DropStmt s) {
+        if (s.getRemoveType() == PgQuery.ObjectType.OBJECT_SCHEMA) {
+            return dropSchema(s);
+        }
         boolean view;
         switch (s.getRemoveType()) {
             case OBJECT_TABLE:

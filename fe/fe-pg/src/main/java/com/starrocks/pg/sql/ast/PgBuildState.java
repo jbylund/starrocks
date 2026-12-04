@@ -42,6 +42,10 @@ final class PgBuildState {
     final List<ArithmeticExpr> divisions = new ArrayList<>();
     /** Expressions with a {@code $n} among their direct operands, for parameter type inference. */
     final List<com.starrocks.sql.ast.expression.Expr> parameterParents = new ArrayList<>();
+    /** Catalog relations substituted without an alias: {@code schema.name} (lower case) to the name they are known by. */
+    final java.util.Map<String, String> catalogAliases = new java.util.HashMap<>();
+    /** Counts the derived tables that the correlated-subquery rewrite adds. */
+    int subqueryCount;
     /** The highest {@code $n} seen. */
     int maxParam;
 
