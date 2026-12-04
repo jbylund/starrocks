@@ -14,12 +14,11 @@
 
 package com.starrocks.pg.catalog;
 
-import com.starrocks.metric.LongCounterMetric;
 import com.starrocks.pg.api.PgCatalogHints;
 import com.starrocks.pg.api.PgCatalogProvider;
 import com.starrocks.pg.api.PgConfig;
 import com.starrocks.pg.api.PgSession;
-import com.starrocks.pg.compat.CompatMetrics;
+import com.starrocks.pg.compat.CompatWs4Metrics;
 import com.starrocks.sql.ast.QualifiedName;
 import com.starrocks.sql.ast.Relation;
 import com.starrocks.sql.ast.ValuesRelation;
@@ -51,7 +50,7 @@ public final class PgCatalogProviderImpl implements PgCatalogProvider {
     private static final int MAX_CACHED_PER_SESSION = 64;
 
     private static final AtomicLong TRUNCATIONS = new AtomicLong();
-    private static LongCounterMetric truncationMetric;
+    private static CompatWs4Metrics truncationMetric;
 
     private record Cached(long builtAtMs, List<Object[]> rows) {
     }
@@ -177,10 +176,10 @@ public final class PgCatalogProviderImpl implements PgCatalogProvider {
         synchronized (PgCatalogProviderImpl.class) {
             try {
                 if (truncationMetric == null) {
-                    truncationMetric = CompatMetrics.counter(TRUNCATIONS_METRIC,
+                    truncationMetric = CompatWs4Metrics.counter(TRUNCATIONS_METRIC,
                             "pg_catalog relations truncated at pg_catalog_max_rows");
                 }
-                truncationMetric.increase(1L);
+                truncationMetric.increment();
             } catch (RuntimeException e) {
                 LOG.debug("pg_catalog_truncations_total is not registered: {}", e.toString());
             }
