@@ -1,0 +1,168 @@
+# fe-pg WS3: PG dialect to StarRocks AST
+
+- Status: active
+- Owner: unassigned
+- Last Updated: 2026-12-03
+- Parent: [fe-pg overview](README.md)
+- Depends on: [WS1](ws1-module-bootstrap-compat.md); `PgTypes` and `PgSession` from [WS2](ws2-wire-protocol-sessions.md)
+
+WS3 turns PostgreSQL SQL text into StarRocks AST nodes that the stock analyzer and optimizer accept unchanged. It provides two things from the parent design's contracts: `PgDialectParser`, which `SqlParser` calls for `sql_dialect = postgres` on any FE, and `PgStatementSplitter`, which WS2 calls to split and classify each query before it reaches `ConnectProcessor`.
+
+## Goal
+
+Make `sql_dialect = postgres` parse PostgreSQL SQL into StarRocks AST that the stock analyzer accepts, on any FE, and give WS2 a splitter that classifies each statement. Start with the parser comparison; it needs no fe-pg code.
+
+**Done when** each of these passes on the `fe-pg` branch, checked by a test, not by hand:
+
+- [ ] A written parser decision is in this doc's Decision Log, backed by the spike results on a query corpus: coverage, parse speed and packaging cost for each option.
+- [ ] Golden-file tests pass for each area in [Testing](#testing): PG input, expected StarRocks SQL, or the expected SQLSTATE for rejected input.
+- [ ] The splitter has unit tests for multi-statement text, quoted semicolons, dollar quoting, comments, and the command tag and `Kind` of each statement.
+- [ ] The view round-trip test and the leader-parse test pass for every view-defining and forwarded statement in the golden files.
+- [ ] Over the MySQL port, after `SET sql_dialect = 'postgres'`, the read queries of the psycopg and SQLAlchemy workloads in the WS5 matrix run and return the same results as Postgres over the same data.
+- [ ] From a non-leader FE with `sql_dialect = 'postgres'`, `CREATE TABLE`, `INSERT`, `UPDATE`, `DELETE` and `CREATE VIEW` in PG syntax are forwarded and give the same result as on the leader.
+
+## Scope
+
+- **In:** choosing the parser, the splitter and statement classification, PG parse tree to StarRocks AST, name resolution, type-name and literal mapping, function and operator mapping, semantic rewrites, `$n` parameters for Describe, and parsing forwarded statements on the leader.
+- **Out:** `pg_catalog` contents ([WS4](ws4-pg-catalog.md), reached through `PgCatalogProvider`), protocol and execution ([WS2](ws2-wire-protocol-sessions.md)), PG features with no StarRocks equivalent (rejected with `0A000`).
+
+## Precedent
+
+The Trino dialect in `fe/fe-core/src/main/java/com/starrocks/connector/parser/trino/` does the same job: a separate grammar, an `AstBuilder` that outputs StarRocks AST, and `Trino2SRFunctionCallTransformer` for function mapping. WS3 copies its structure, but lives in fe-pg and reaches `SqlParser` through the WS1 dialect registry instead of a hard-coded branch. Like the Trino branch, which calls `setRelationAliasCaseInSensitive(true)`, `PgDialectParser` sets any context flags PG semantics need.
+
+## Parser choice
+
+The first WS3 deliverable is a spike that compares three candidates on the same corpus: the WS5 client startup queries plus a sample of real BI queries.
+
+| | libpg_query (JNI) | ANTLR PG grammar | Calcite Babel parser |
+| --- | --- | --- | --- |
+| Grammar fidelity | Exact: PG's own parser | High, community-maintained | Partial; PG conformance mode |
+| Output | PG parse tree as protobuf or JSON | ANTLR parse tree | Calcite `SqlNode` |
+| Pure Java | No; native library per platform | Yes | Yes |
+| Parse speed | Fast, native C | Known to be slow on this grammar | Fast |
+| Error positions | PG-identical | Good | Good |
+| Main cost | JNI packaging, crash isolation | Grammar size and maintenance | Gaps in PG syntax; a second AST to map |
+
+The current lean is libpg_query, because exact PG syntax removes a whole class of client bugs. The spike settles it, with ANTLR as the pure-Java fallback.
+
+## Translation pipeline
+
+1. **Split** (WS2 calls `split()`). Parse the query string into PG statements. Return each statement's source slice, its kind (`EXECUTE` or `LOCAL`, below), its command tag and its `$n` count. Cache each parse tree on the current thread, keyed by its slice.
+2. **Parse** (`SqlParser` calls `PgDialectParser.parse(sql, sessionVariable)` from inside `ConnectProcessor`). Reuse the cached tree when the text matches, so a statement is parsed once on the PG FE; otherwise parse.
+3. **Build the AST.** Walk the PG tree and build `com.starrocks.sql.ast` nodes. Resolve relation names (next section), map types, functions and operators, and apply the semantic rewrites.
+
+`ConnectProcessor` sets each statement's `OriginStatement` to the `COM_QUERY` text, which is the PG statement. That text goes to the audit log and, for DDL and DML on a non-leader FE, to the leader together with `sql_dialect = postgres`.
+
+**Parsing on the leader.** The leader runs `PgDialectParser` on forwarded text with no fe-pg session state and no cached tree. It must build the same AST from the plain `ConnectContext` alone: the forwarded current catalog and database, plus forwarded session variables. `PgSession.of(ctx)` gives that read-only view. Anything that needs other PG session state must not affect statements that can be forwarded.
+
+## Name resolution
+
+The mapping is fixed by decision D6: PG database is the StarRocks catalog, and PG schema is the StarRocks database.
+
+| PG name | Resolves to |
+| --- | --- |
+| `t` | `pg_catalog` first, as in PG, then the current StarRocks database. v1 ignores further `search_path` entries, so the leader resolves forwarded statements the same way |
+| `s.t` | database `s` in the session catalog, or `PgCatalogProvider` when `s` is `pg_catalog` |
+| `d.s.t` | catalog `d`, database `s`, table `t` |
+
+**Identifier case.** PG folds unquoted identifiers to lowercase and keeps quoted ones as written. StarRocks table names are case-sensitive and column names are not. So a mixed-case StarRocks table can only be reached from PG with a quoted name, unless a session flag turns folding off. See the open questions.
+
+## Types and literals
+
+- Type names: `int2`/`smallint` to `SMALLINT`, `int4`/`integer` to `INT`, `int8`/`bigint` to `BIGINT`, `float4`/`real` to `FLOAT`, `float8`/`double precision` to `DOUBLE`, `numeric(p,s)` to `DECIMAL(p,s)`, `text` to `STRING`, `varchar(n)` to `VARCHAR(n)`, `bool` to `BOOLEAN`, `timestamp` to `DATETIME`, `json`/`jsonb` to `JSON`.
+- `numeric` with no precision maps to `DECIMAL(38, 9)`. This is a documented difference.
+- `timestamptz` maps to `DATETIME` after conversion to the session `TimeZone`. Values lose their offset; this is documented.
+- Casts: `x::t` and `CAST(x AS t)` become `CastExpr`. Typed literals such as `DATE '...'` and `TIMESTAMP '...'` are supported.
+- Strings: `E'...'` escape strings and `$$...$$` dollar quoting become plain string literals.
+- `INTERVAL '1 day'` becomes StarRocks `INTERVAL 1 DAY` when it has a single unit. Compound intervals are rejected in v1.
+
+## Functions and operators
+
+The function map lives in one table-driven class, like the Trino transformer. Entries that StarRocks already provides under the same name (`ilike`, `string_agg`, `array_agg`, `date_trunc`, `coalesce`, `nullif`) pass through unchanged. v1 needs at least these:
+
+| PG | StarRocks AST | Note |
+| --- | --- | --- |
+| `a \|\| b` | `concat(a, b)` | StarRocks `\|\|` is logical OR unless `PIPES_AS_CONCAT` is set |
+| `a ILIKE b` | `ilike(a, b)` | |
+| `a ~ b`, `a ~* b` | `regexp(a, b)`, `regexp(lower(a), lower(b))` | regex dialect differences documented |
+| `a IS DISTINCT FROM b` | `NOT (a <=> b)` | |
+| `extract(epoch FROM t)` | `unix_timestamp(t)` | other fields map to StarRocks `extract` |
+| `position(a IN b)` | `locate(a, b)` | |
+| `substring(x FROM a FOR b)` | `substr(x, a, b)` | |
+| `agg(x) FILTER (WHERE p)` | `agg(if(p, x, NULL))` | |
+| `to_char(t, fmt)` | `date_format(t, fmt')` | the format string is translated |
+| `now()`, `current_timestamp` | `now()` | |
+| `generate_series(a, b)` | StarRocks table function of that name | check the version |
+| `x = ANY(arr)` | `array_contains(arr, x)` | needed by catalog queries (WS4) |
+| `version()`, `current_setting()`, `current_schema()` | from `PgCatalogProvider.resolveFunction` | WS4 |
+
+## Semantic rewrites
+
+| Difference | PG behavior | Rewrite |
+| --- | --- | --- |
+| Integer division | `int / int` truncates to an integer | `a DIV b` when both sides are integer types, which needs types at build time |
+| NULL ordering | `ASC` puts NULLs last, `DESC` puts them first | add explicit `NULLS LAST` / `NULLS FIRST` to every `ORDER BY` item that has none |
+| `OFFSET` without `LIMIT` | allowed | add `LIMIT` with the maximum value |
+| `LIMIT ALL` | no limit | drop the limit |
+| Division by zero | error `22012` | not fixable without BE changes; documented |
+
+The integer-division rewrite needs operand types while the AST is being built. Options: a lightweight type pass over literals and resolved columns in fe-pg, or a post-analysis rewrite through `CompatAnalyzer`. The spike picks one.
+
+## Parameters
+
+Executed statements never contain `$n`: at Execute, WS2 renders the bound values into the text as typed literals before the statement reaches `ConnectProcessor`. `$n` reaches `PgDialectParser` only for Describe. There it becomes a StarRocks `Parameter` expression (`fe/fe-parser/src/main/java/com/starrocks/sql/ast/expression/Parameter.java`), and WS3 infers each parameter's type from where it is used: a comparison with a column, an explicit cast, or an `INSERT` target column. It falls back to `unknown` (OID 705).
+
+## Local statements
+
+Some statements never reach `ConnectProcessor`. `split()` marks them `LOCAL`, and WS2 runs them against `PgSession`.
+
+| Statement | Handling |
+| --- | --- |
+| `SET x = v`, `SET x TO v`, `RESET x`, `SHOW x` for PG settings | `PgSession` settings, registry owned by WS4. Settings with a StarRocks session variable (`TimeZone`, `statement_timeout`) are passed through. |
+| `BEGIN`, `START TRANSACTION`, `COMMIT`, `ROLLBACK` | v1: accepted as no-ops with a `NOTICE`, pending the open question in the parent doc |
+| `DISCARD ALL`, `DEALLOCATE` | reset session state or drop prepared statements |
+| `SAVEPOINT`, `LISTEN`, `NOTIFY`, `COPY` | `0A000` |
+
+## DDL and DML
+
+- `CREATE TABLE` with PG column types becomes StarRocks `CreateTableStmt`. A PG `PRIMARY KEY` creates a StarRocks primary-key table. Otherwise StarRocks defaults apply for key type and distribution.
+- `INSERT ... VALUES`, `INSERT ... SELECT`, and `UPDATE`/`DELETE` on primary-key tables map directly.
+- `INSERT ... ON CONFLICT DO UPDATE` on a primary-key table maps to a plain `INSERT`, because StarRocks primary-key tables already upsert. `ON CONFLICT DO NOTHING` is rejected.
+- `RETURNING` is rejected with `0A000`.
+
+## Testing
+
+- **View round trip:** for every view or materialized-view definition, regenerate the SQL with `AstToSQLBuilder`, parse it as StarRocks SQL, and check that it analyzes to the same plan. Stored view definitions are StarRocks SQL, so this guards decision D4.
+- **Leader parse:** parse each forwarded-kind statement once with full PG session state and once with only `PgSession.of(ctx)`, and check that the ASTs match.
+- **Golden files:** PG input, expected StarRocks SQL, and the expected SQLSTATE for rejected input. Organized by feature.
+- **Differential:** [WS5](ws5-testing-upstream-ci.md) runs the same query on Postgres and on fe-pg, and compares the results for the rewrites above.
+
+## Tasks
+
+- [ ] Parser spike and a written decision
+- [ ] AST builder for `SELECT`: joins, subqueries, CTEs, window functions, `GROUP BY`, `ORDER BY`, `LIMIT`/`OFFSET`
+- [ ] Splitter, classification, command tags and the per-thread parse cache
+- [ ] Name resolution with `PgCatalogProvider` hooks, including catalog pushdown hints
+- [ ] Type-name and literal mapping
+- [ ] Function and operator map
+- [ ] Semantic rewrites, including the type pass for integer division
+- [ ] `$n` as `Parameter` for Describe, with type inference
+- [ ] DDL and DML mapping
+- [ ] Leader-side parsing without session state, and the view round-trip and leader-parse tests
+- [ ] Golden-file suite
+
+## Acceptance Criteria
+
+- **M2 gate:** the psycopg and SQLAlchemy read workloads in the WS5 matrix translate and run, and the round-trip suite passes.
+- **M4 gate:** DDL and DML in the matrix run on a non-leader FE through forwarding, with the same results as on the leader, including after a leader failover.
+
+## Open questions
+
+- [ ] Should a session flag turn off identifier lowercasing for existing mixed-case tables?
+- [ ] Which `numeric` default precision causes the fewest surprises for BI tools?
+- [ ] Should `search_path` with several user schemas be supported after v1, and how would the leader learn it?
+
+## Decision Log
+
+- 2026-12-03: The parser is registered as `sql_dialect = postgres` and called by the stock `ConnectProcessor`; a separate splitter classifies statements for WS2, and `LOCAL` statements bypass `ConnectProcessor`.
+- 2026-12-03: Forwarded statements are parsed again on the leader from PG text, so v1 name resolution uses only the current database and `pg_catalog`.

@@ -5,6 +5,7 @@ Use this directory for repo-local execution plans that agents can read, update, 
 ## Active Plans
 
 - [Harness Engineering Roadmap](active/2026-03-27-harness-engineering-roadmap.md)
+- [fe-pg: PostgreSQL-compatible frontend for StarRocks](active/2026-12-03-fe-pg/README.md)
 
 ## Templates
 
