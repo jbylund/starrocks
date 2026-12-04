@@ -59,8 +59,11 @@ import org.apache.logging.log4j.Logger;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.ServiceLoader;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -72,13 +75,24 @@ public class SqlParser {
     private static final Logger LOG = LogManager.getLogger(SqlParser.class);
     private static final String EOF = "<EOF>";
     private static final int MIN_TOKEN_LIMIT = 100;
+    private static final Map<String, SqlDialectParser> DIALECTS = loadDialects();
     private final AstBuilder.AstBuilderFactory astBuilderFactory;
+
+    private static Map<String, SqlDialectParser> loadDialects() {
+        Map<String, SqlDialectParser> dialects = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        ServiceLoader.load(SqlDialectParser.class).forEach(p -> dialects.put(p.dialect(), p));
+        return dialects;
+    }
 
     public SqlParser(AstBuilder.AstBuilderFactory astBuilderFactory) {
         this.astBuilderFactory = astBuilderFactory;
     }
 
     public static List<StatementBase> parse(String sql, SessionVariable sessionVariable) {
+        SqlDialectParser dialect = DIALECTS.get(sessionVariable.getSqlDialect());
+        if (dialect != null) {
+            return dialect.parse(sql, sessionVariable);
+        }
         try {
             if (sessionVariable.getSqlDialect().equalsIgnoreCase("trino")) {
                 return parseWithTrinoDialect(sql, sessionVariable);
