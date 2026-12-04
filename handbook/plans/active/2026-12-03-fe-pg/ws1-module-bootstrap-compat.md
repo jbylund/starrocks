@@ -13,9 +13,9 @@ Make every FE build carry fe-pg, let a PG node start and join as an observer, an
 
 **Done when** each of these passes on the `fe-pg` branch, checked by a test or a CI step, not by hand:
 
-- [ ] The contract types from the [overview](README.md#workstreams) compile in `com.starrocks.pg.api`, and `SqlDialectParser` compiles in fe-core. This is the first change merged.
-- [ ] `./build.sh --fe` puts the fe-pg jar in `output/fe/lib/`.
-- [ ] A unit test registers a dummy dialect through `ServiceLoader` and shows that `SqlParser.parse` calls it when `sql_dialect` names it. Existing `SqlParser` tests for the `starrocks` and `trino` dialects still pass.
+- [x] The contract types from the [overview](README.md#workstreams) compile in `com.starrocks.pg.api`, and `SqlDialectParser` compiles in fe-core. This is the first change merged.
+- [x] `./build.sh --fe` puts the fe-pg jar in `output/fe/lib/`.
+- [x] A unit test registers a dummy dialect through `ServiceLoader` and shows that `SqlParser.parse` calls it when `sql_dialect` names it. Existing `SqlParser` tests for the `starrocks` and `trino` dialects still pass.
 - [ ] A script test starts an FE with `STARROCKS_FE_MAIN_CLASS=com.starrocks.pg.StarRocksFE`, sees a second start refused, and stops it with `stop_fe.sh`.
 - [ ] An ArchUnit test fails when a class outside `com.starrocks.pg.compat` imports from the fe-core runtime packages listed under [Compat package](#compat-package).
 - [ ] On a local cluster, a node started with the PG main class joins as an observer, answers MySQL queries on `query_port`, and accepts TCP and TLS on `pg_port`, where a stub replies `ErrorResponse` with SQLSTATE `0A000`.
@@ -107,14 +107,15 @@ PG queries run through `ConnectProcessor`, so they get the stock audit log entri
 
 ## Tasks
 
-- [ ] Module registration in `fe/pom.xml` and `fe/settings.gradle.kts`
-- [ ] `fe/fe-pg/pom.xml` and `build.gradle.kts`
-- [ ] `fe-server` dependency on `fe-pg` in both builds; confirm the jar lands in `output/fe/lib/`
+- [x] Module registration in `fe/pom.xml` and `fe/settings.gradle.kts`
+- [x] `fe/fe-pg/pom.xml` and `build.gradle.kts`
+- [x] `fe-server` dependency on `fe-pg` in both builds; confirm the jar lands in `output/fe/lib/`
 - [ ] `STARROCKS_FE_MAIN_CLASS` override in `bin/start_fe.sh`, with a test of running-process detection
-- [ ] `SqlDialectParser` interface, `ServiceLoader` registry in `SqlParser`, unit test with a dummy dialect
+- [x] `SqlDialectParser` interface, `ServiceLoader` registry in `SqlParser`, unit test with a dummy dialect
 - [ ] PG main class startup order and shutdown hook
 - [ ] `pg.conf` loader, defaults and docs page
-- [ ] `compat` facades listed above, with the ArchUnit import rule
+- [x] `compat` facades listed above (phase A: facades, no ArchUnit rule yet)
+- [ ] ArchUnit import rule for the `compat` package (phase B)
 - [ ] `pg_` metrics through `CompatMetrics`
 - [ ] Observer deployment runbook
 - [ ] Nightly job that merges upstream `main` and builds (WS5 adds the suites)
@@ -136,3 +137,8 @@ PG queries run through `ConnectProcessor`, so they get the stock audit log entri
 - 2026-12-03: Register fe-pg as a normal module and ship it through an `fe-server` dependency instead of a standalone build; the one-line edits are acceptable.
 - 2026-12-03: Override the main class in `start_fe.sh` with an environment variable instead of copying the script.
 - 2026-12-03: Add a `ServiceLoader` dialect registry to `SqlParser` so the stock `ConnectProcessor` can parse PG SQL.
+- 2026-12-03: `com.starrocks.pg.api` may import fe-core runtime classes (`ConnectContext`, used by `PgSession`), an allowed exception to the compat rule. `Type`, `Relation`, `Expr` and the other AST types are allowed anyway.
+- 2026-12-03: Added `fe-pg` to `fe-server/pom.xml` with an explicit `${project.version}` instead of a `dependencyManagement` entry in `fe/pom.xml`, so the core diff stays at one line per file.
+- 2026-12-03: The `postgres` stub dialect (`PgDialectParser`) parses on a clone of the `SessionVariable` with `sql_dialect` reset to `StarRocks` (`CompatSql.parseStarRocks`), which avoids recursion without touching the caller's session state.
+- 2026-12-03: `SqlParser.parse(String, SessionVariable)` is the only parse entry that reads the dialect, and `ConnectProcessor` uses it for `COM_QUERY` and for forwarded statements. `parse(String, long sqlMode)` builds a fresh `SessionVariable`, so it always parses StarRocks SQL; this is what the leader needs for `modified_variables_sql`. Internal callers of `parse(sql, sessionVariable)` (`ConnectContext.executeSql`, `StmtExecutor` SHOW EXPORT) also reach the registered dialect when a session has it set.
+- 2026-12-03: `AuthChannel` (fe-spi) has no PG constant, so `CompatAuth.passwordCredentials` labels PG logins `MYSQL`. A `PG` constant would be a new core change; deferred.
