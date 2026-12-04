@@ -87,8 +87,64 @@ public class PgValuesTest {
     @Test
     public void binaryResultEncodingRejectsUnparsableValues() {
         Assertions.assertThrows(PgSqlException.class, () -> PgValues.toPgBinary(23, b("abc"), 0, 3));
-        Assertions.assertFalse(PgValues.supportsBinaryResult(1700));
+        Assertions.assertFalse(PgValues.supportsBinaryResult(1186));
         Assertions.assertFalse(PgValues.supportsBinaryResult(1186));
         Assertions.assertTrue(PgValues.supportsBinaryResult(1114));
+    }
+
+    private static byte[] numeric(int weight, int sign, int dscale, int... digits) {
+        ByteBuffer b = ByteBuffer.allocate(8 + 2 * digits.length);
+        b.putShort((short) digits.length).putShort((short) weight).putShort((short) sign).putShort((short) dscale);
+        for (int d : digits) {
+            b.putShort((short) d);
+        }
+        return b.array();
+    }
+
+    @Test
+    public void numericBinaryMatchesPostgresBytes() throws Exception {
+        Assertions.assertTrue(PgValues.supportsBinaryResult(1700));
+        Assertions.assertArrayEquals(numeric(0, 0, 0), PgValues.encodeNumeric("0"));
+        Assertions.assertArrayEquals(numeric(0, 0, 2), PgValues.encodeNumeric("0.00"));
+        Assertions.assertArrayEquals(numeric(0, 0, 0, 1), PgValues.encodeNumeric("1"));
+        Assertions.assertArrayEquals(numeric(0, 0x4000, 0, 1), PgValues.encodeNumeric("-1"));
+        Assertions.assertArrayEquals(numeric(-1, 0, 1, 5000), PgValues.encodeNumeric("0.5"));
+        Assertions.assertArrayEquals(numeric(1, 0, 4, 1, 2345, 6789), PgValues.encodeNumeric("12345.6789"));
+        Assertions.assertArrayEquals(numeric(5, 0, 0, 1), PgValues.encodeNumeric("100000000000000000000"));
+        Assertions.assertArrayEquals(numeric(5, 0, 0, 1), PgValues.encodeNumeric("1E+20"));
+        Assertions.assertArrayEquals(numeric(-1, 0, 4, 1), PgValues.encodeNumeric("0.0001"));
+        Assertions.assertArrayEquals(numeric(0, 0, 0, 100), PgValues.encodeNumeric("100"));
+        Assertions.assertArrayEquals(numeric(1, 0, 0, 1), PgValues.encodeNumeric("10000"));
+        Assertions.assertArrayEquals(numeric(0, 0, 1, 1, 5000), PgValues.encodeNumeric("1.5"));
+        Assertions.assertArrayEquals(numeric(0, 0xC000, 0), PgValues.encodeNumeric("NaN"));
+    }
+
+    @Test
+    public void numericBinaryRoundTrips() throws Exception {
+        String[] values = {"0", "1", "-1", "0.5", "12345.6789", "100000000000000000000", "0.0001", "100", "10000",
+                "-0.0001", "99999999.99999999", "123456789012345678901234567890.123456789", "0.10", "7.00"};
+        for (String v : values) {
+            byte[] bin = PgValues.toPgBinary(1700, v.getBytes(java.nio.charset.StandardCharsets.UTF_8), 0, v.length());
+            Assertions.assertEquals(v, PgValues.decodeParam(1700, true, bin), v);
+        }
+    }
+
+    @Test
+    public void numericBinaryMatchesBytesCapturedFromPostgres14() {
+        // captured with psycopg 3 in binary mode: select '<v>'::numeric against the reference Postgres
+        String[][] captured = { {"0", "0000000000000000"}, {"1", "00010000000000000001"},
+                {"-1", "00010000400000000001"}, {"0.5", "0001ffff000000011388"},
+                {"12345.6789", "0003000100000004000109291a85"}, {"100000000000000000000", "00010005000000000001"},
+                {"0.0001", "0001ffff000000040001"}, {"100", "00010000000000000064"},
+                {"10000", "00010001000000000001"}, {"0.10", "0001ffff0000000203e8"}, {"0.00", "0000000000000002"},
+                {"NaN", "00000000c0000000"}, {"-0.0001", "0001ffff400000040001"},
+                {"1.5", "000200000000000100011388"}};
+        for (String[] c : captured) {
+            StringBuilder hex = new StringBuilder();
+            for (byte b : PgValues.encodeNumeric(c[0])) {
+                hex.append(String.format("%02x", b));
+            }
+            Assertions.assertEquals(c[1], hex.toString(), c[0]);
+        }
     }
 }

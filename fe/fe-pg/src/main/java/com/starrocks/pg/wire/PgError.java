@@ -52,6 +52,7 @@ public final class PgError {
                     "57014"},
             {"(?i)no matching function|unknown function|function .* not found", "42883"},
             {"(?i)no database selected", "3D000"},
+            {"(?i)column .* is ambiguous|ambiguous column", "42702"},
             {"(?i)division by zero|divide by zero", "22012"},
             {"(?i)already exists", "42P07"},
             {"(?i)too many connections", "53300"},

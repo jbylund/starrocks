@@ -63,6 +63,7 @@ public final class PgValues {
             case 114:   // json
             case 17:    // bytea
             case 705:   // unknown
+            case 1700:  // numeric
                 return true;
             default:
                 return false;
@@ -131,6 +132,8 @@ public final class PgValues {
                 case 1114:
                     return ByteBuffer.allocate(8).putLong(ChronoUnit.MICROS.between(PG_EPOCH, parseTimestamp(text)))
                             .array();
+                case 1700:
+                    return encodeNumeric(text);
                 default:
                     // text, varchar, bpchar, name, json, bytea, unknown: the binary form is the raw bytes
                     byte[] out = new byte[len];
@@ -141,6 +144,58 @@ public final class PgValues {
             throw new PgSqlException("22P03", "cannot encode value \"" + abbreviate(text) + "\" as "
                     + typeName(oid) + " in binary format");
         }
+    }
+
+    /** PG {@code numeric_send}: ndigits, weight, sign, dscale, then base-10000 digits. */
+    static byte[] encodeNumeric(String text) {
+        String t = text.trim();
+        if (t.equalsIgnoreCase("nan")) {
+            return ByteBuffer.allocate(8).putShort((short) 0).putShort((short) 0).putShort((short) 0xC000)
+                    .putShort((short) 0).array();
+        }
+        BigDecimal v = new BigDecimal(t);
+        if (v.scale() < 0) {
+            v = v.setScale(0);
+        }
+        int dscale = v.scale();
+        boolean negative = v.signum() < 0;
+        String plain = v.abs().toPlainString();
+        int dot = plain.indexOf('.');
+        String ip = dot < 0 ? plain : plain.substring(0, dot);
+        String fp = dot < 0 ? "" : plain.substring(dot + 1);
+        if (ip.equals("0")) {
+            ip = "";
+        }
+        while (ip.length() % 4 != 0) {
+            ip = "0" + ip;
+        }
+        while (fp.length() % 4 != 0) {
+            fp = fp + "0";
+        }
+        String all = ip + fp;
+        int groups = all.length() / 4;
+        int weight = ip.length() / 4 - 1;
+        int first = 0;
+        while (first < groups && all.startsWith("0000", first * 4)) {
+            first++;
+            weight--;
+        }
+        int last = groups;
+        while (last > first && all.startsWith("0000", (last - 1) * 4)) {
+            last--;
+        }
+        int n = last - first;
+        if (n == 0) {
+            weight = 0;
+            negative = false;
+        }
+        ByteBuffer out = ByteBuffer.allocate(8 + 2 * n);
+        out.putShort((short) n).putShort((short) weight).putShort((short) (negative ? 0x4000 : 0))
+                .putShort((short) dscale);
+        for (int i = first; i < last; i++) {
+            out.putShort((short) Integer.parseInt(all.substring(i * 4, i * 4 + 4)));
+        }
+        return out.array();
     }
 
     private static float parseFloat(String s) {

@@ -426,7 +426,7 @@ public class PgProtocolHandlerTest {
 
     @Test
     public void binaryResultOfAnUnsupportedTypeIsRefusedAtBind() throws Exception {
-        f.describer = (sql, declared, s) -> new PgDescription(List.of(), List.of(PgColumn.of("n", PgTypes.NUMERIC)));
+        f.describer = (sql, declared, s) -> new PgDescription(List.of(), List.of(PgColumn.of("n", PgTypes.INTERVAL)));
         f.send(Wire.parse("s", "select n from t"), Wire.describe('S', "s"), Wire.flush());
         List<Wire.Msg> m = f.send(Wire.bind("", "s", new String[0], 1), Wire.sync());
         Assertions.assertEquals("EZ", types(m));
