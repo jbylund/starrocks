@@ -86,7 +86,21 @@ final class PgQueryBuilder {
     // ------------------------------------------------------------------------------------------------ queries
 
     QueryStatement query(PgQuery.SelectStmt select) {
-        return new QueryStatement(relation(select));
+        QueryRelation relation = relation(select);
+        nullsAsText(relation);
+        return new QueryStatement(relation);
+    }
+
+    /** PG 10 and later: an output column of unknown type (a bare NULL) is text. */
+    private static void nullsAsText(QueryRelation relation) {
+        if (relation instanceof SelectRelation sel) {
+            for (SelectListItem item : sel.getSelectList().getItems()) {
+                if (item.getExpr() instanceof com.starrocks.sql.ast.expression.NullLiteral) {
+                    item.setExpr(new com.starrocks.sql.ast.expression.CastExpr(
+                            new com.starrocks.sql.ast.expression.TypeDef(com.starrocks.type.StringType.STRING), item.getExpr()));
+                }
+            }
+        }
     }
 
     /** A full query relation: WITH, body, ORDER BY, LIMIT. */
@@ -283,6 +297,13 @@ final class PgQueryBuilder {
         }
         Expr expr = st.exprs.build(val);
         String alias = t.getName();
+        if (!alias.isEmpty() && val.getNodeCase() == PgQuery.Node.NodeCase.COLUMN_REF) {
+            List<String> parts = PgExprBuilder.names(val.getColumnRef().getFieldsList());
+            String column = parts.get(parts.size() - 1).toLowerCase(java.util.Locale.ROOT);
+            if (PgExprBuilder.ZERO_BASED.contains(column) || st.zeroBased.contains(column)) {
+                st.zeroBased.add(alias.toLowerCase(java.util.Locale.ROOT));
+            }
+        }
         if (alias.isEmpty() && val.getNodeCase() != PgQuery.Node.NodeCase.COLUMN_REF) {
             alias = defaultColumnName(val);
         }
@@ -309,10 +330,10 @@ final class PgQueryBuilder {
             }
             case FUNC_CALL:
                 return PgFunctions.lastName(n.getFuncCall());
-            case TYPE_CAST: {
-                String inner = defaultColumnName(n.getTypeCast().getArg());
-                return inner.equals("?column?") ? PgTypeMapper.name(n.getTypeCast().getTypeName()) : inner;
-            }
+            case TYPE_CAST:
+                // FigureColnameInternal: the operand's name counts only when it is a real name, not a type name
+                return namedStrongly(n.getTypeCast().getArg()) ? defaultColumnName(n.getTypeCast().getArg())
+                        : PgTypeMapper.name(n.getTypeCast().getTypeName());
             case A_INDIRECTION: {
                 List<PgQuery.Node> steps = n.getAIndirection().getIndirectionList();
                 PgQuery.Node last = steps.get(steps.size() - 1);
@@ -322,13 +343,7 @@ final class PgQueryBuilder {
             case CASE_EXPR: {
                 // FigureColnameInternal: a CASE takes the name of its ELSE result when that has one
                 PgQuery.CaseExpr c = n.getCaseExpr();
-                if (c.hasDefresult()) {
-                    String inner = defaultColumnName(c.getDefresult());
-                    if (!inner.equals("?column?")) {
-                        return inner;
-                    }
-                }
-                return "case";
+                return c.hasDefresult() && namedStrongly(c.getDefresult()) ? defaultColumnName(c.getDefresult()) : "case";
             }
             case COALESCE_EXPR:
                 return "coalesce";
@@ -368,6 +383,20 @@ final class PgQueryBuilder {
                 return sqlValueName(n.getSqlvalueFunction().getOp());
             default:
                 return "?column?";
+        }
+    }
+
+    /** True when FigureColname finds a real name (strength 2) for the node, not nothing and not just a type name or "case". */
+    private static boolean namedStrongly(PgQuery.Node n) {
+        switch (n.getNodeCase()) {
+            case TYPE_CAST:
+                return namedStrongly(n.getTypeCast().getArg());
+            case CASE_EXPR:
+                return n.getCaseExpr().hasDefresult() && namedStrongly(n.getCaseExpr().getDefresult());
+            case COLLATE_CLAUSE:
+                return namedStrongly(n.getCollateClause().getArg());
+            default:
+                return !defaultColumnName(n).equals("?column?");
         }
     }
 
@@ -485,14 +514,29 @@ final class PgQueryBuilder {
                 limit == null ? new IntLiteral(Long.MAX_VALUE / 2) : limit, NodePosition.ZERO);
     }
 
-    /** {@code LIMIT '5'::int4}, which is how a bound parameter arrives, is {@code LIMIT 5}. */
+    /**
+     * {@code LIMIT '5'::int4}, which is how a bound parameter arrives, is {@code LIMIT 5}. A {@code $n} left in the text
+     * (Describe) is a placeholder row count: only the statement's shape matters there.
+     */
     private static Expr foldCast(Expr e) {
-        if (e instanceof com.starrocks.sql.ast.expression.CastExpr c && c.getChild(0) instanceof StringLiteral s) {
-            try {
-                return new IntLiteral(Long.parseLong(s.getValue().trim()));
-            } catch (NumberFormatException ex) {
-                return e;
+        if (e instanceof com.starrocks.sql.ast.expression.CastExpr c) {
+            Expr inner = c.getChild(0);
+            if (inner instanceof StringLiteral s) {
+                try {
+                    return new IntLiteral(Long.parseLong(s.getValue().trim()));
+                } catch (NumberFormatException ex) {
+                    return e;
+                }
             }
+            if (inner instanceof IntLiteral) {
+                return inner;
+            }
+            if (inner instanceof com.starrocks.sql.ast.expression.Parameter) {
+                return new IntLiteral(1);
+            }
+        }
+        if (e instanceof com.starrocks.sql.ast.expression.Parameter) {
+            return new IntLiteral(1);
         }
         return e;
     }
@@ -600,6 +644,7 @@ final class PgQueryBuilder {
             throw PgParsingException.unsupported("this subquery");
         }
         QueryRelation rel = relation(r.getSubquery().getSelectStmt());
+        nullsAsText(rel);
         SubqueryRelation sub = new SubqueryRelation(new QueryStatement(rel));
         if (r.hasAlias() && !r.getAlias().getAliasname().isEmpty()) {
             sub.setAlias(new TableName(null, r.getAlias().getAliasname()));

@@ -2,7 +2,7 @@ select 1
 >>> SELECT 1 AS `?column?`
 ----
 select 1 as a, 'x' as b, 1.5, true, null
->>> SELECT 1 AS `a`, 'x' AS `b`, 1.5 AS `?column?`, TRUE AS `?column?`, NULL AS `?column?`
+>>> SELECT 1 AS `a`, 'x' AS `b`, 1.5 AS `?column?`, TRUE AS `?column?`, CAST(NULL AS VARCHAR(1048576)) AS `?column?`
 ----
 select u.id, u.name from public.users u where u.age > 21 and u.name like 'a%' order by u.id desc limit 10 offset 5
 >>> SELECT `u`.`id`, `u`.`name`
@@ -191,3 +191,61 @@ select null as a union all select 1
 select case when x then 1 else y end, case when x then 1 end, case when x then 1 else 2 end, y::oid, case when x then 1 else y::int end from t
 >>> SELECT CASE WHEN `x` THEN 1 ELSE `y` END AS `y`, CASE WHEN `x` THEN 1 END AS `case`, CASE WHEN `x` THEN 1 ELSE 2 END AS `case`, CAST(`y` AS BIGINT) AS `y`, CASE WHEN `x` THEN 1 ELSE (CAST(`y` AS INT)) END AS `y`
 FROM `t`
+----
+select indexrelid from pg_catalog.pg_index where indkey = '{0}'
+>>> SELECT `indexrelid`
+FROM ((VALUES)) `pg_index`
+WHERE `indkey` = (CAST((['0']) AS ARRAY<INT>))
+----
+select indexrelid from pg_catalog.pg_index where '{1,2}' = indkey
+>>> SELECT `indexrelid`
+FROM ((VALUES)) `pg_index`
+WHERE (CAST((['1', '2']) AS ARRAY<INT>)) = `indkey`
+----
+select indexrelid from pg_catalog.pg_index where indkey = '{}'
+>>> SELECT `indexrelid`
+FROM ((VALUES)) `pg_index`
+WHERE `indkey` = (CAST(([]) AS ARRAY<INT>))
+----
+select indexrelid from pg_catalog.pg_index where indkey = '{1,2}'::int2vector
+>>> SELECT `indexrelid`
+FROM ((VALUES)) `pg_index`
+WHERE `indkey` = (CAST((['1', '2']) AS ARRAY<SMALLINT>))
+----
+select indexrelid from pg_catalog.pg_index where indoption = '{1,2}'::int[]
+>>> SELECT `indexrelid`
+FROM ((VALUES)) `pg_index`
+WHERE `indoption` = (CAST((['1', '2']) AS ARRAY<INT>))
+----
+select 1::int8::pg_catalog.oid, 1::int4::text, case when true then 1 else 'x'::text end
+>>> SELECT CAST((CAST(1 AS BIGINT)) AS BIGINT) AS `oid`, CAST((CAST(1 AS INT)) AS VARCHAR(1048576)) AS `text`, CASE WHEN TRUE THEN 1 ELSE (CAST('x' AS VARCHAR(1048576))) END AS `case`
+----
+select null, 1, null as b
+>>> SELECT CAST(NULL AS VARCHAR(1048576)) AS `?column?`, 1 AS `?column?`, CAST(NULL AS VARCHAR(1048576)) AS `b`
+----
+select * from t limit $1::integer offset $2::integer
+>>> SELECT *
+FROM `t` LIMIT 1, 1
+----
+select * from t limit 5::integer
+>>> SELECT *
+FROM `t` LIMIT 5
+----
+select i.indoption[2], i.indkey[0], i.indkey[n], a.b[1], a.b[n] from pg_catalog.pg_index i, a
+>>> SELECT `i`.`indoption`[if((2 + 1) >= 1, 2 + 1, NULL)] AS `indoption`, `i`.`indkey`[if((0 + 1) >= 1, 0 + 1, NULL)] AS `indkey`, `i`.`indkey`[if((`n` + 1) >= 1, `n` + 1, NULL)] AS `indkey`, `a`.`b`[1] AS `b`, `a`.`b`[if(`n` >= 1, `n`, NULL)] AS `b`
+FROM ((VALUES)) `i` , `a`
+----
+select tmp.o[1] from (select i.indoption as o from pg_catalog.pg_index i) tmp
+>>> SELECT `tmp`.`o`[if((1 + 1) >= 1, 1 + 1, NULL)] AS `o`
+FROM (SELECT `i`.`indoption` AS `o`
+FROM ((VALUES)) `i`) `tmp`
+----
+select pol.polname, case when pol.polroles = '{0}' then null else array(select rolname from pg_catalog.pg_roles where oid = any (pol.polroles) order by 1) end from pg_catalog.pg_policy pol
+>>> SELECT `pol`.`polname`, CASE WHEN (`pol`.`polroles` = (CAST((['0']) AS ARRAY<INT>))) THEN NULL ELSE (array_filter((SELECT array_agg(`rolname` ORDER BY `rolname` ASC NULLS LAST)
+FROM ((VALUES('root', TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, -1, '********', NULL, TRUE, NULL, 10))) `pg_roles`), array_map(__pg_k -> array_contains(`pol`.`polroles`, `__pg_k`), (SELECT array_agg(`oid` ORDER BY `rolname` ASC NULLS LAST)
+FROM ((VALUES('root', TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, -1, '********', NULL, TRUE, NULL, 10))) `pg_roles`)))) END AS `array`
+FROM ((VALUES)) `pol`
+----
+select tmp.a from (select null as a, 1 as b) tmp
+>>> SELECT `tmp`.`a`
+FROM (SELECT CAST(NULL AS VARCHAR(1048576)) AS `a`, 1 AS `b`) `tmp`

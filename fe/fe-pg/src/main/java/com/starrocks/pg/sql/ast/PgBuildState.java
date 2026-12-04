@@ -44,6 +44,16 @@ final class PgBuildState {
     final List<com.starrocks.sql.ast.expression.Expr> parameterParents = new ArrayList<>();
     /** Catalog relations substituted without an alias: {@code schema.name} (lower case) to the name they are known by. */
     final java.util.Map<String, String> catalogAliases = new java.util.HashMap<>();
+    /** A comparison of an expression with a PG array literal in string form, in build order. */
+    record ArrayCompare(com.starrocks.sql.ast.expression.BinaryPredicate predicate, boolean literalRight) {
+    }
+
+    /** Every such comparison built in this round. */
+    final List<ArrayCompare> arrayCompares = new ArrayList<>();
+    /** The array type the type pass found for the other operand of a comparison, by index in {@link #arrayCompares}. */
+    final java.util.Map<Integer, com.starrocks.type.Type> arrayTypes = new java.util.HashMap<>();
+    /** Aliases (lower case) of int2vector and oidvector columns, which PG subscripts from 0. */
+    final java.util.Set<String> zeroBased = new HashSet<>();
     /** Counts the derived tables that the correlated-subquery rewrite adds. */
     int subqueryCount;
     /** The highest {@code $n} seen. */
@@ -70,6 +80,6 @@ final class PgBuildState {
     }
 
     boolean hasDivision() {
-        return !divisions.isEmpty() || !intCasts.isEmpty();
+        return !divisions.isEmpty() || !intCasts.isEmpty() || !arrayCompares.isEmpty();
     }
 }
