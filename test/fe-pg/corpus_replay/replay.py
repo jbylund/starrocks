@@ -46,6 +46,9 @@ def run_statement(conn, rec):
     """Return (ok, detail, got_columns)."""
     pgconn = conn.pgconn
     sql = rec["sql"].encode()
+    head = rec["sql"].lstrip()[:8].upper()
+    if head.startswith("DECLARE") and pgconn.transaction_status == pq.TransactionStatus.IDLE:
+        pgconn.exec_(b"BEGIN")  # recorded inside the client's implicit transaction
     try:
         if rec.get("protocol") == "extended" or rec.get("params") is not None:
             params = [encode_param(p) for p in (rec.get("params") or [])]
@@ -54,8 +57,18 @@ def run_statement(conn, rec):
             res = pgconn.exec_(sql)
     except psycopg.Error as e:
         return False, f"client error: {e}", None
+    if res.status == pq.ExecStatus.COPY_OUT:  # the statement ran; drain the copy stream
+        while True:
+            n, _ = pgconn.get_copy_data(0)
+            if n == -1:
+                break
+        while pgconn.get_result():
+            pass
+        return True, "", []
     if res.status not in (pq.ExecStatus.TUPLES_OK, pq.ExecStatus.COMMAND_OK, pq.ExecStatus.EMPTY_QUERY):
-        return False, f"{res.status.name}: {(res.error_message or b'').decode(errors='replace').strip()[:200]}", None
+        return False, f"{pq.ExecStatus(res.status).name}: {(res.error_message or b'').decode(errors='replace').strip()[:200]}", None
+    if head.startswith("CLOSE") and pgconn.transaction_status != pq.TransactionStatus.IDLE:
+        pgconn.exec_(b"COMMIT")
     got = [{"name": res.fname(i).decode(), "type_oid": res.ftype(i)} for i in range(res.nfields)]
     return True, "", got
 
@@ -76,6 +89,7 @@ def main():
     ap.add_argument("--corpus-dir", default=str(DEFAULT_DIR))
     ap.add_argument("--target", choices=["fepg", "postgres"], default="fepg")
     ap.add_argument("--client")
+    ap.add_argument("--load-seed", metavar="FILE", help="run this SQL file first (target postgres); the WS4 corpus needs <corpus-dir>/seed.sql")
     ap.add_argument("--min-pass-rate", type=float, default=1.0)
     ap.add_argument("--json-out")
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -86,6 +100,10 @@ def main():
         print(f"no *.jsonl files in {a.corpus_dir}", file=sys.stderr)
         return 2
     ep = config.reference_pg() if a.target == "postgres" else config.fepg()
+    if a.load_seed:
+        sconn = config.connect_pg(ep)
+        sconn.execute(pathlib.Path(a.load_seed).read_text())
+        sconn.close()
     stats = collections.defaultdict(lambda: {"total": 0, "pass": 0})
     failures = []
     conns = {}
