@@ -45,6 +45,16 @@ under the License.
             <artifactId>fe-core</artifactId>
         </dependency>
 
+        <!-- fe-core's test utilities (UtFrameUtils, StarRocksAssert). fe-core publishes no test-jar, but in a reactor
+             build (-pl fe-pg -am test) Maven resolves a test-jar dependency to fe-core/target/test-classes. -->
+        <dependency>
+            <groupId>com.starrocks</groupId>
+            <artifactId>fe-core</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
