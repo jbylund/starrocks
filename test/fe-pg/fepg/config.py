@@ -64,7 +64,7 @@ def fepg():
 
 
 def reference_pg():
-    """The stock postgres:14 container."""
+    """The stock postgres:18 container."""
     return Endpoint(_env("FEPG_REF_HOST", "127.0.0.1"), _port("FEPG_REF_PORT", 1),
                     _env("FEPG_REF_USER", "postgres"), _env("FEPG_REF_PASSWORD", "fepg"),
                     _env("FEPG_REF_DBNAME", "postgres"))

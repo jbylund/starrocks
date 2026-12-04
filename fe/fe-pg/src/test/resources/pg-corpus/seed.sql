@@ -1,5 +1,5 @@
 -- fe-pg WS4 corpus seed: a small schema shaped like a StarRocks user's.
--- Loaded into a stock Postgres 14 database before each recording run.
+-- Loaded into a stock Postgres 18 database before each recording run.
 DROP SCHEMA IF EXISTS sales CASCADE;
 DROP SCHEMA IF EXISTS public CASCADE;
 CREATE SCHEMA public;

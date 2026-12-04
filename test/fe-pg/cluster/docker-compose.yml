@@ -1,4 +1,4 @@
-# fe-pg WS5 test cluster: leader FE, follower FE, PG-serving observer FE, one BE, Postgres 14.
+# fe-pg WS5 test cluster: leader FE, follower FE, PG-serving observer FE, one BE, Postgres 18.
 # All FEs run the same build output (STARROCKS_OUTPUT/fe) mounted read-only into a JDK 17+ base image.
 # Host ports use 56500-56599 only. Start with ./up.sh, stop with ./down.sh.
 
@@ -16,7 +16,7 @@ x-fe: &fe
 services:
   postgres:
     container_name: fepg-${FEPG_INSTANCE:?}-postgres
-    image: postgres:14
+    image: postgres:18
     environment:
       POSTGRES_PASSWORD: ${FEPG_PG_PASSWORD:-fepg}
       POSTGRES_USER: postgres
