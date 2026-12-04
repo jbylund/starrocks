@@ -249,3 +249,71 @@ FROM ((VALUES)) `pol`
 select tmp.a from (select null as a, 1 as b) tmp
 >>> SELECT `tmp`.`a`
 FROM (SELECT CAST(NULL AS VARCHAR(1048576)) AS `a`, 1 AS `b`) `tmp`
+----
+select c.relname, array_to_string(c.reloptions || array(select 'toast.' || x from pg_catalog.unnest(tc.reloptions) x), ', ') from pg_catalog.pg_class c left join pg_catalog.pg_class tc on c.reltoastrelid = tc.oid
+>>> SELECT `c`.`relname`, array_join(if(`c`.`reloptions` IS NULL, array_map(x -> concat('toast.', `x`), `tc`.`reloptions`), if((array_map(x -> concat('toast.', `x`), `tc`.`reloptions`)) IS NULL, `c`.`reloptions`, array_concat(`c`.`reloptions`, array_map(x -> concat('toast.', `x`), `tc`.`reloptions`)))), ', ') AS `array_to_string`
+FROM ((VALUES)) `c` LEFT OUTER JOIN ((VALUES)) `tc` ON `c`.`reltoastrelid` = `tc`.`oid`
+----
+select array(select x * 2 from unnest(a.arr) x where x > 1) from a
+>>> SELECT array_map(x -> `x` * 2, array_filter(`a`.`arr`, array_map(x -> `x` > 1, `a`.`arr`))) AS `array`
+FROM `a`
+----
+select t.tgname, (select u.tgrelid from pg_catalog.pg_trigger u, pg_catalog.pg_partition_ancestors(t.tgrelid) with ordinality as a(relid, depth) where u.tgrelid = a.relid order by a.depth limit 1) from pg_catalog.pg_trigger t
+>>> SELECT `t`.`tgname`, (SELECT `u`.`tgrelid`
+FROM ((VALUES)) `u` , ((VALUES)) `a`(`relid`,`depth`) 
+WHERE `u`.`tgrelid` = `a`.`relid` ORDER BY `a`.`depth` ASC NULLS LAST  LIMIT 1) AS `tgrelid`
+FROM ((VALUES)) `t`
+----
+select * from pg_catalog.pg_get_keywords() with ordinality as k(w, c, d, n)
+>>> ERROR 0A000 WITH ORDINALITY on pg_get_keywords() is not supported
+----
+select array(select p.polname || case when p.polroles <> '{0}' then array_to_string(array(select rolname from pg_catalog.pg_roles where oid = any (p.polroles) order by 1), ', ') else '' end from pg_catalog.pg_policy p where p.polrelid = c.oid) from pg_catalog.pg_class c
+>>> SELECT (SELECT array_agg(concat(`p`.`polname`, CASE WHEN (`p`.`polroles` != (CAST((['0']) AS ARRAY<INT>))) THEN (array_join(array_filter((SELECT array_agg(`rolname` ORDER BY `rolname` ASC NULLS LAST)
+FROM ((VALUES('root', TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, -1, '********', NULL, TRUE, NULL, 10))) `pg_roles`), array_map(__pg_k -> array_contains(`p`.`polroles`, `__pg_k`), (SELECT array_agg(`oid` ORDER BY `rolname` ASC NULLS LAST)
+FROM ((VALUES('root', TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, -1, '********', NULL, TRUE, NULL, 10))) `pg_roles`))), ', ')) ELSE '' END)) AS `?column?`
+FROM ((VALUES)) `p`
+WHERE `p`.`polrelid` = `c`.`oid`) AS `array`
+FROM ((VALUES)) `c`
+----
+select case when t.tgparentid != 0 then (select u.tgrelid::pg_catalog.regclass from pg_catalog.pg_trigger as u, pg_catalog.pg_partition_ancestors(t.tgrelid) with ordinality as a(relid, depth) where u.tgname = t.tgname and u.tgrelid = a.relid order by a.depth limit 1) end from pg_catalog.pg_trigger t
+>>> SELECT CASE WHEN (`t`.`tgparentid` != 0) THEN ((SELECT if((count(`a`.`depth`)) > 0, min_by(CAST(`u`.`tgrelid` AS INT), `a`.`depth`), any_value(CAST(`u`.`tgrelid` AS INT))) AS `tgrelid`
+FROM ((VALUES)) `u` , ((VALUES)) `a`(`relid`,`depth`) 
+WHERE (`u`.`tgname` = `t`.`tgname`) AND (`u`.`tgrelid` = `a`.`relid`))) END AS `case`
+FROM ((VALUES)) `t`
+----
+select t.a, (select u.b from u where u.a = t.a order by u.c desc limit 1), (select u.b from u where u.a = t.a limit 1) from t
+>>> SELECT `t`.`a`, (SELECT `u`.`b`
+FROM `u`
+WHERE `u`.`a` = `t`.`a` ORDER BY `u`.`c` DESC NULLS FIRST  LIMIT 1) AS `b`, (SELECT any_value(`u`.`b`)
+FROM `u`
+WHERE `u`.`a` = `t`.`a`) AS `b`
+FROM `t`
+----
+select t.a, (select u.b from u order by u.c limit 1) from t
+>>> SELECT `t`.`a`, (SELECT `u`.`b`
+FROM `u` ORDER BY `u`.`c` ASC NULLS LAST  LIMIT 1) AS `b`
+FROM `t`
+----
+select t.a, (select u.b from u where u.a = t.a order by u.c desc limit 1) from t
+>>> SELECT `t`.`a`, (SELECT `u`.`b`
+FROM `u`
+WHERE `u`.`a` = `t`.`a` ORDER BY `u`.`c` DESC NULLS FIRST  LIMIT 1) AS `b`
+FROM `t`
+----
+select t.a, (select u.b from u where u.a = t.a order by u.c desc nulls last limit 1) from t
+>>> SELECT `t`.`a`, (SELECT if((count(`u`.`c`)) > 0, max_by(`u`.`b`, `u`.`c`), any_value(`u`.`b`))
+FROM `u`
+WHERE `u`.`a` = `t`.`a`) AS `b`
+FROM `t`
+----
+select t.a, (select u.b from u where u.a = t.a order by u.c limit 1) from t
+>>> SELECT `t`.`a`, (SELECT if((count(`u`.`c`)) > 0, min_by(`u`.`b`, `u`.`c`), any_value(`u`.`b`))
+FROM `u`
+WHERE `u`.`a` = `t`.`a`) AS `b`
+FROM `t`
+----
+select t.a, (select u.b from u where u.a = t.a order by u.c nulls first limit 1) from t
+>>> SELECT `t`.`a`, (SELECT `u`.`b`
+FROM `u`
+WHERE `u`.`a` = `t`.`a` ORDER BY `u`.`c` ASC NULLS FIRST  LIMIT 1) AS `b`
+FROM `t`

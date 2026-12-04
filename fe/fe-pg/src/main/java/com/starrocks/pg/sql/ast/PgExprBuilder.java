@@ -494,6 +494,12 @@ final class PgExprBuilder {
             case ">>":
                 return new FunctionCallExpr("bit_shift_right", List.of(left, right));
             case "||":
+                if (isArrayNode(e.getLexpr()) || isArrayNode(e.getRexpr())) {
+                    // array || array is array_cat in PG, where a NULL operand counts as an empty array
+                    return new FunctionCallExpr("if", List.of(new IsNullPredicate(left.clone(), false), right,
+                            new FunctionCallExpr("if", List.of(new IsNullPredicate(right.clone(), false), left,
+                                    new FunctionCallExpr("array_concat", List.of(left.clone(), right.clone()))))));
+                }
                 return new FunctionCallExpr("concat", List.of(left, right));
             case "=":
                 return comparison(BinaryType.EQ, left, right);
@@ -801,6 +807,20 @@ final class PgExprBuilder {
 
     private static boolean isTextType(String name) {
         return name.equals("text") || name.equals("varchar") || name.equals("name") || name.equals("bpchar");
+    }
+
+    /** Whether the node is certainly an array (ARRAY[...], ARRAY(subquery) or a cast to an array type). */
+    private static boolean isArrayNode(PgQuery.Node n) {
+        switch (n.getNodeCase()) {
+            case A_ARRAY_EXPR:
+                return true;
+            case SUB_LINK:
+                return n.getSubLink().getSubLinkType() == PgQuery.SubLinkType.ARRAY_SUBLINK;
+            case TYPE_CAST:
+                return n.getTypeCast().getTypeName().getArrayBoundsCount() > 0;
+            default:
+                return false;
+        }
     }
 
     /**

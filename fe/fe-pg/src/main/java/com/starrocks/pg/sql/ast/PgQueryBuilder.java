@@ -675,10 +675,9 @@ final class PgQueryBuilder {
                 ? PgExprBuilder.names(r.getAlias().getColnamesList()) : null;
         String aliasName = r.hasAlias() && !r.getAlias().getAliasname().isEmpty() ? r.getAlias().getAliasname()
                 : functionName;
-        if (functionName.equals("_pg_expandarray") || r.getOrdinality()) {
+        if (functionName.equals("_pg_expandarray") || r.getOrdinality() && functionName.equals("unnest")) {
             // an array with the position of each element: unnest(arr, array_generate(1, array_length(arr)))
-            if (!functionName.equals("_pg_expandarray") && !functionName.equals("unnest")
-                    || call.getFuncCall().getArgsCount() != 1) {
+            if (call.getFuncCall().getArgsCount() != 1) {
                 throw PgParsingException.unsupported("WITH ORDINALITY on " + functionName + "()");
             }
             Expr array = st.exprs.build(call.getFuncCall().getArgs(0));
@@ -693,7 +692,9 @@ final class PgQueryBuilder {
         List<Expr> arguments = st.exprs.buildAll(call.getFuncCall().getArgsList());
         Optional<PgCatalogProvider> provider = PgServices.catalog();
         if (provider.isPresent()) {
-            Optional<Relation> provided = provider.get().resolveTableFunction(functionName, arguments, st.session);
+            // WITH ORDINALITY asks for the function's relation with the position column, named "<function>$ordinality"
+            Optional<Relation> provided = provider.get().resolveTableFunction(
+                    r.getOrdinality() ? functionName + "$ordinality" : functionName, arguments, st.session);
             if (provided.isPresent()) {
                 Relation relation = provided.get();
                 if (relation instanceof QueryRelation qr) {
@@ -705,6 +706,9 @@ final class PgQueryBuilder {
                 }
                 return relation;
             }
+        }
+        if (r.getOrdinality()) {
+            throw PgParsingException.unsupported("WITH ORDINALITY on " + functionName + "()");
         }
         Expr fn = st.exprs.build(call);
         if (!(fn instanceof FunctionCallExpr)) {

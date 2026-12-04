@@ -70,10 +70,78 @@ final class PgSubqueryRewriter {
         expandArrays(select);
         for (SelectListItem item : select.getSelectList().getItems()) {
             if (item.getExpr() != null) {
-                item.setExpr(replace(item.getExpr(), e -> e instanceof Subquery sq ? joined(select, sq) : null));
+                item.setExpr(replace(item.getExpr(), e -> {
+                    if (e instanceof Subquery sq) {
+                        firstRow(sq);
+                        return joined(select, sq);
+                    }
+                    return null;
+                }));
             }
         }
         return select;
+    }
+
+    /**
+     * A correlated {@code (SELECT v FROM R WHERE p ORDER BY o LIMIT 1)}: StarRocks does not take a limit in a correlated
+     * subquery, so the first row is an aggregate: {@code any_value(v)} without ORDER BY, and with one key that sorts NULLs
+     * last (ASC, or DESC NULLS LAST) {@code IF(count(o) > 0, min_by(v, o), any_value(v))} ({@code max_by} for DESC): when
+     * every key is NULL, PG returns some row's value. A key that sorts NULLs first (DESC, or ASC NULLS FIRST) is not
+     * rewritten, because min_by and max_by skip NULL keys; the subquery then fails as it did. An uncorrelated subquery is
+     * left alone: StarRocks runs it as it is.
+     */
+    private static void firstRow(Subquery sq) {
+        if (!(sq.getQueryStatement().getQueryRelation() instanceof SelectRelation r) || r.getLimit() == null
+                || r.getLimit().getLimit() != 1 || r.getLimit().getOffset() != 0 || r.getOrderBy().size() > 1
+                || r.getRelation() == null || r.getSelectList().getItems().size() != 1 || r.getSelectList().isDistinct()
+                || r.getGroupBy() != null && !r.getGroupBy().isEmpty() || r.hasGroupByClause() || r.getHaving() != null) {
+            return;
+        }
+        SelectListItem item = r.getSelectList().getItems().get(0);
+        if (item.isStar() || item.getExpr() == null || hasAggregate(item.getExpr())) {
+            return;
+        }
+        Set<String> innerNames = new HashSet<>();
+        names(r.getRelation(), innerNames);
+        boolean correlated = kind(item.getExpr(), innerNames) != INNER
+                || r.getPredicate() != null && kind(r.getPredicate(), innerNames) != INNER;
+        if (!correlated) {
+            return;
+        }
+        Expr first;
+        if (r.getOrderBy().isEmpty()) {
+            first = new FunctionCallExpr("any_value", List.of(item.getExpr()));
+        } else {
+            com.starrocks.sql.ast.OrderByElement o = r.getOrderBy().get(0);
+            boolean nullsFirst = o.getNullsFirstParam() != null ? o.getNullsFirstParam() : !o.getIsAsc();
+            Expr key = o.getExpr();
+            if (nullsFirst || kind(key, innerNames) != INNER && !(key instanceof com.starrocks.sql.ast.expression.IntLiteral)) {
+                return;
+            }
+            if (key instanceof com.starrocks.sql.ast.expression.IntLiteral i && i.getValue() == 1) {
+                key = item.getExpr().clone();
+            }
+            Expr best = new FunctionCallExpr(o.getIsAsc() ? "min_by" : "max_by", List.of(item.getExpr(), key));
+            Expr anyRow = new FunctionCallExpr("any_value", List.of(item.getExpr().clone()));
+            Expr someKey = new BinaryPredicate(BinaryType.GT, new FunctionCallExpr("count", List.of(key.clone())),
+                    new com.starrocks.sql.ast.expression.IntLiteral(0));
+            first = new FunctionCallExpr("if", List.of(someKey, best, anyRow));
+        }
+        item.setExpr(first);
+        r.setOrderBy(new ArrayList<>());
+        r.setLimit(null);
+    }
+
+    private static boolean hasAggregate(Expr e) {
+        boolean[] found = {false};
+        replace(e, x -> {
+            if (x instanceof AnalyticExpr
+                    || x instanceof FunctionCallExpr f && PgFunctions.isAggregateName(f.getFunctionName())) {
+                found[0] = true;
+            }
+            return null;
+        });
+        return found[0];
     }
 
     /**
@@ -262,9 +330,11 @@ final class PgSubqueryRewriter {
      * when the query is not a plain select. An empty result is NULL here and an empty array in PG.
      */
     static Expr arraySubquery(QueryStatement query) {
+        if (query.getQueryRelation() instanceof SelectRelation u && simple(u, false) && tableFunction(u.getRelation()) != null) {
+            return unnestArray(u);
+        }
         if (!(query.getQueryRelation() instanceof SelectRelation r) || !simple(r, true)
-                || r.getRelation() instanceof com.starrocks.sql.ast.TableFunctionRelation) {
-            // a table function in FROM may read the outer row (unnest(tc.reloptions)), which StarRocks cannot resolve
+                || tableFunction(r.getRelation()) != null) {
             return null;
         }
         SelectListItem item = r.getSelectList().getItems().get(0);
@@ -334,6 +404,46 @@ final class PgSubqueryRewriter {
         return new FunctionCallExpr("array_filter", List.of(values, new FunctionCallExpr("array_map", List.of(lambda, keys))));
     }
 
+    /**
+     * {@code ARRAY(SELECT f(x) FROM unnest(arr) x WHERE p(x))}, where the array may be an outer column, becomes
+     * {@code array_map(x -> f(x), array_filter(arr, array_map(x -> p(x), arr)))}: a table function that reads the outer row
+     * cannot be used in a StarRocks subquery. Null when the query has another shape.
+     */
+    private static Expr unnestArray(SelectRelation r) {
+        com.starrocks.sql.ast.TableFunctionRelation rel = tableFunction(r.getRelation());
+        if (!rel.getFunctionName().getFunction().equalsIgnoreCase("unnest") || rel.getFunctionParams().exprs().size() != 1
+                || rel.getAlias() == null || !r.getOrderBy().isEmpty()) {
+            return null;
+        }
+        String arg = rel.getColumnOutputNames() != null && rel.getColumnOutputNames().size() == 1
+                ? rel.getColumnOutputNames().get(0) : rel.getAlias().getTbl();
+        Expr array = rel.getFunctionParams().exprs().get(0);
+        Expr body = r.getSelectList().getItems().get(0).getExpr();
+        Expr source = array.clone();
+        if (r.getPredicate() != null) {
+            Expr keep = new FunctionCallExpr("array_map", List.of(lambda(arg, r.getPredicate()), array.clone()));
+            source = new FunctionCallExpr("array_filter", List.of(source, keep));
+        }
+        return new FunctionCallExpr("array_map", List.of(lambda(arg, body), source));
+    }
+
+    /** A table function that is the whole FROM clause, which StarRocks wraps in a lateral join with a dual row. */
+    private static com.starrocks.sql.ast.TableFunctionRelation tableFunction(Relation r) {
+        if (r instanceof com.starrocks.sql.ast.TableFunctionRelation f) {
+            return f;
+        }
+        if (r instanceof com.starrocks.sql.ast.NormalizedTableFunctionRelation n
+                && n.getRight() instanceof com.starrocks.sql.ast.TableFunctionRelation f) {
+            return f;
+        }
+        return null;
+    }
+
+    private static Expr lambda(String argument, Expr body) {
+        return new com.starrocks.sql.ast.expression.LambdaFunctionExpr(List.of(body,
+                new com.starrocks.sql.ast.expression.LambdaArgument(argument)));
+    }
+
     private static void withoutConjunct(SelectRelation r, int at) {
         List<Expr> parts = conjuncts(r.getPredicate());
         parts.remove(at);
@@ -343,7 +453,7 @@ final class PgSubqueryRewriter {
     /** The index of the one conjunct {@code array_contains(outer array, inner key)}, or -1. */
     private static int membershipIndex(QueryStatement q) {
         if (!(q.getQueryRelation() instanceof SelectRelation r) || !simple(r, true)
-                || r.getRelation() instanceof com.starrocks.sql.ast.TableFunctionRelation) {
+                || tableFunction(r.getRelation()) != null) {
             return -1;
         }
         Set<String> innerNames = new HashSet<>();
@@ -383,7 +493,7 @@ final class PgSubqueryRewriter {
         }
         boolean[] unsafe = {false};
         replace(item.getExpr(), e -> {
-            if (e instanceof AnalyticExpr || e instanceof Subquery
+            if (e instanceof AnalyticExpr || e instanceof Subquery && !allowOrder
                     || e instanceof FunctionCallExpr f && PgFunctions.isAggregateName(f.getFunctionName())) {
                 unsafe[0] = true;
             }
