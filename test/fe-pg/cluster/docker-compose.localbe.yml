@@ -1,0 +1,10 @@
+# Overlay for up.sh --local-be: run a BE built from the same commit as the FE, instead of a release image.
+# The BE binary is built in starrocks/dev-env-ubuntu, so it runs in that image (same glibc, JDK for JNI).
+services:
+  be:
+    image: ${FEPG_LOCAL_BE_IMAGE:-starrocks/dev-env-ubuntu:latest}
+    volumes:
+      - ./be_entrypoint.sh:/opt/fepg/be_entrypoint.sh:ro
+      - ${FEPG_BE_OUTPUT:?set by up.sh --local-be}:/opt/output/be:ro
+    environment:
+      FEPG_LOCAL_BE: "1"

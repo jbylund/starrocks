@@ -73,9 +73,22 @@ def run_statement(conn, rec):
     return True, "", got
 
 
+# v1 documented difference: StarRocks types carry no PG tag, so PG's name/char/oid/reg* catalog columns arrive as
+# text and integers. Drivers read them the same way. Compare by these classes unless --strict-types.
+TYPE_CLASS = {19: "text", 18: "text", 25: "text", 1042: "text", 1043: "text",
+              26: "int", 24: "int", 2205: "int", 2206: "int", 4089: "int", 28: "int", 23: "int", 20: "int", 21: "int",
+              1003: "text[]", 1002: "text[]", 1009: "text[]", 1014: "text[]", 1015: "text[]",
+              1028: "int[]", 30: "int[]", 22: "int[]", 1005: "int[]", 1007: "int[]", 1016: "int[]"}
+STRICT_TYPES = False
+
+
+def _type_key(oid):
+    return oid if STRICT_TYPES else TYPE_CLASS.get(oid, oid)
+
+
 def compare_columns(expected, got):
-    exp = [(c["name"], int(c["type_oid"])) for c in expected or []]
-    have = [(c["name"], c["type_oid"]) for c in got]
+    exp = [(c["name"], _type_key(int(c["type_oid"]))) for c in expected or []]
+    have = [(c["name"], _type_key(c["type_oid"])) for c in got]
     if exp == have:
         return ""
     if len(exp) != len(have):
@@ -90,21 +103,28 @@ def main():
     ap.add_argument("--corpus-dir", default=str(DEFAULT_DIR))
     ap.add_argument("--target", choices=["fepg", "postgres"], default="fepg")
     ap.add_argument("--client")
-    ap.add_argument("--load-seed", metavar="FILE", help="run this SQL file first (target postgres); the WS4 corpus needs <corpus-dir>/seed.sql")
+    ap.add_argument("--load-seed", metavar="FILE", help="run this SQL file first; default <corpus-dir>/seed.sql for "
+                    "postgres and <corpus-dir>/seed_starrocks.sql (PG syntax our dialect accepts) for fepg")
+    ap.add_argument("--no-seed", action="store_true", help="do not load any seed file")
+    ap.add_argument("--strict-types", action="store_true",
+                    help="compare type OIDs exactly (default treats name/char/oid/reg* as their text/int equivalents)")
     ap.add_argument("--min-pass-rate", type=float, default=1.0)
     ap.add_argument("--json-out")
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
+    global STRICT_TYPES
+    STRICT_TYPES = a.strict_types
 
     files = sorted(pathlib.Path(a.corpus_dir).glob("*.jsonl"))
     if not files:
         print(f"no *.jsonl files in {a.corpus_dir}", file=sys.stderr)
         return 2
     ep = config.reference_pg() if a.target == "postgres" else config.fepg()
-    seed_file = a.load_seed or (str(pathlib.Path(a.corpus_dir) / "seed.sql") if a.target == "postgres" else None)
-    if seed_file and pathlib.Path(seed_file).exists():
-        a.load_seed = seed_file
+    default_seed = "seed.sql" if a.target == "postgres" else "seed_starrocks.sql"
+    seed_file = a.load_seed or str(pathlib.Path(a.corpus_dir) / default_seed)
+    a.load_seed = None if a.no_seed or not pathlib.Path(seed_file).exists() else seed_file
     if a.load_seed:
+        print(f"loading seed {a.load_seed}")
         sconn = config.connect_pg(ep)
         sconn.execute(pathlib.Path(a.load_seed).read_text())
         sconn.close()
