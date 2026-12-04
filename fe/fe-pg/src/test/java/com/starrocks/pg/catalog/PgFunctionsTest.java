@@ -313,6 +313,34 @@ public class PgFunctionsTest extends PgCatalogTestBase {
     }
 
     @Test
+    public void testSearchPathDecidesWhenNoDatabaseIsSelected() {
+        com.starrocks.qe.ConnectContext ctx = UtFrameUtils.createDefaultCtx();
+        ctx.setDatabase("");
+        TestSession s = new TestSession(ctx);
+        s.settingValues().put("search_path", "\"$user\", nodb, otherdb, pgdb");
+        Assertions.assertEquals(List.of("otherdb", "pgdb"), PgFunctions.searchSchemas(s));
+        Assertions.assertEquals("'otherdb'", sql(s, "current_schema"));
+        Assertions.assertTrue(sql(s, "current_schemas", "true").contains("'pg_catalog'"));
+        Assertions.assertTrue(sql(s, "current_schemas", "true").contains("'pgdb'"));
+        // tables of every schema on the path are visible
+        Assertions.assertEquals("false", sql(s, "pg_table_is_visible", "5").toLowerCase());
+    }
+
+    @Test
+    public void testJsonBuildAndSizeFunctions() {
+        TestSession s = rootSession();
+        Assertions.assertTrue(sql(s, "json_build_object", "'a'", "1", "'b'", "true").startsWith("json_object("));
+        Assertions.assertTrue(sql(s, "jsonb_build_array", "1", "'x'").startsWith("json_array("));
+        Assertions.assertTrue(PgServices.catalog().get().resolveFunction("json_build_object",
+                List.of(parse("'a'")), s).isEmpty());
+        Assertions.assertEquals("'5 bytes'", sql(s, "pg_size_pretty", "5"));
+        Assertions.assertEquals("'12 MB'", sql(s, "pg_size_pretty", "12345678"));
+        Assertions.assertEquals("'1953 kB'", sql(s, "pg_size_pretty", "2000000"));
+        Assertions.assertFalse(sql(s, "pg_table_size", "1").isEmpty());
+        Assertions.assertEquals("0", sql(s, "pg_indexes_size", "1"));
+    }
+
+    @Test
     public void testSplitName() {
         Assertions.assertEquals(List.of("a", "b"), PgFunctions.splitName("A.B"));
         Assertions.assertEquals(List.of("A", "b.c"), PgFunctions.splitName("\"A\".\"b.c\""));

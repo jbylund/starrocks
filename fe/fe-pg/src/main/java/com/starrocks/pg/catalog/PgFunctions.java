@@ -82,6 +82,11 @@ final class PgFunctions {
         sig("pg_encoding_to_char", PgTypes.NAME, PgTypes.INT4);
         sig("format_type", PgTypes.TEXT, PgTypes.OID, PgTypes.INT4);
         sig("pg_get_userbyid", PgTypes.NAME, PgTypes.OID);
+        sig("pg_table_size", PgTypes.INT8, PgTypes.OID);
+        sig("pg_relation_size", PgTypes.INT8, PgTypes.OID);
+        sig("pg_total_relation_size", PgTypes.INT8, PgTypes.OID);
+        sig("pg_indexes_size", PgTypes.INT8, PgTypes.OID);
+        sig("pg_size_pretty", PgTypes.TEXT, PgTypes.INT8);
         sig("pg_table_is_visible", PgTypes.BOOL, PgTypes.OID);
         sig("pg_type_is_visible", PgTypes.BOOL, PgTypes.OID);
         sig("pg_function_is_visible", PgTypes.BOOL, PgTypes.OID);
@@ -155,7 +160,7 @@ final class PgFunctions {
             case "current_database":
                 return Optional.of(Lit.str(session.currentCatalog()));
             case "current_schema":
-                return Optional.of(Lit.str(session.currentSchema()));
+                return Optional.of(Lit.str(effectiveSchema(session)));
             case "current_schemas":
                 return Optional.of(currentSchemas(session, n > 0 ? Lit.constBool(args.get(0)) : Boolean.TRUE));
             case "current_user":
@@ -220,6 +225,21 @@ final class PgFunctions {
                 return n == 1 ? Optional.of(regproc(args.get(0))) : Optional.empty();
             case "regnamespace":
                 return n == 1 ? Optional.of(regnamespace(session, args.get(0))) : Optional.empty();
+            case "pg_table_size":
+            case "pg_relation_size":
+            case "pg_total_relation_size":
+                return n >= 1 ? Optional.of(relationSize(session, args.get(0))) : Optional.empty();
+            case "pg_indexes_size":
+                return n == 1 ? Optional.of(Lit.of(0L, IntegerType.BIGINT)) : Optional.empty();
+            case "pg_size_pretty":
+                return n == 1 ? Optional.of(sizePretty(args.get(0))) : Optional.empty();
+            case "json_build_object":
+            case "jsonb_build_object":
+                return n % 2 == 0 ? Optional.of(new FunctionCallExpr("json_object", cloneAll(args)))
+                        : Optional.empty();
+            case "json_build_array":
+            case "jsonb_build_array":
+                return Optional.of(new FunctionCallExpr("json_array", cloneAll(args)));
             case "regclass_name":
                 return n == 1 ? Optional.of(regclassName(session, args.get(0))) : Optional.empty();
             case "regtype_name":
@@ -235,12 +255,51 @@ final class PgFunctions {
 
     // ---- session functions -----------------------------------------------------------------------------------------
 
+    /**
+     * The schemas on the session's search path that exist and are visible, current database first. A PG client
+     * connects without a StarRocks database, so the default {@code "$user", public} path decides: {@code public}
+     * resolves to the database of that name when there is one.
+     */
+    static List<String> searchSchemas(PgSession session) {
+        List<String> out = new ArrayList<>();
+        String cur = session.currentSchema();
+        if (cur != null && !cur.isEmpty()) {
+            out.add(cur);
+        }
+        String path = PgSettingsRegistryImpl.INSTANCE.get(session, "search_path").orElse("");
+        for (String raw : path.split(",")) {
+            String e = raw.trim();
+            if (e.length() > 1 && e.startsWith("\"") && e.endsWith("\"")) {
+                e = e.substring(1, e.length() - 1);
+            }
+            if (e.equals("$user")) {
+                e = session.context().getQualifiedUser();
+            }
+            if (e == null || e.isEmpty() || e.equals("pg_catalog") || out.contains(e)) {
+                continue;
+            }
+            if (CompatMetadata.getDatabase(session.context(), session.currentCatalog(), e).isPresent()
+                    && CompatMetadata.isDatabaseVisible(session.context(), session.currentCatalog(), e)) {
+                out.add(e);
+            }
+        }
+        return out;
+    }
+
+    /** {@code current_schema()}: the first of {@link #searchSchemas}, or null. */
+    static String effectiveSchema(PgSession session) {
+        List<String> all = searchSchemas(session);
+        return all.isEmpty() ? null : all.get(0);
+    }
+
     private static Expr currentSchemas(PgSession session, Boolean includeImplicit) {
         List<Expr> items = new ArrayList<>();
         if (Boolean.TRUE.equals(includeImplicit)) {
             items.add(Lit.str("pg_catalog"));
         }
-        items.add(Lit.str(session.currentSchema() != null ? session.currentSchema() : "public"));
+        for (String schema : searchSchemas(session)) {
+            items.add(Lit.str(schema));
+        }
         return new ArrayExpr(new ArrayType(StringType.STRING), items);
     }
 
@@ -441,11 +500,11 @@ final class PgFunctions {
     }
 
     private static CatalogSnapshot currentSchemaRels(PgSession session, Long oidOrNull) {
-        String schema = session.currentSchema();
-        if (schema == null) {
+        List<String> schemas = searchSchemas(session);
+        if (schemas.isEmpty()) {
             return snapshot(session, new CatalogSnapshot.Filter(x -> false, null, null, null));
         }
-        return snapshot(session, new CatalogSnapshot.Filter(schema::equals, null, null,
+        return snapshot(session, new CatalogSnapshot.Filter(schemas::contains, null, null,
                 oidOrNull == null ? null : o -> o.longValue() == oidOrNull));
     }
 
@@ -494,6 +553,75 @@ final class PgFunctions {
             }
         }
         return inList(oid, cap(visible), false);
+    }
+
+    /** Data size of the table (OLAP tables only; other relations report 0). */
+    private static Expr relationSize(PgSession session, Expr oid) {
+        Long k = Lit.constLong(oid);
+        Map<Long, Long> sizes = new TreeMap<>();
+        for (CatalogSnapshot.Rel r : visibleRels(session, k).rels) {
+            long size = r.table instanceof com.starrocks.catalog.OlapTable o ? o.getDataSize() : 0L;
+            sizes.put((long) r.oid, size);
+            if (sizes.size() >= MAX_EXPANSION) {
+                break;
+            }
+        }
+        return Lit.lookup(oid, sizes, IntegerType.BIGINT, Lit.nullOf(IntegerType.BIGINT));
+    }
+
+    /** {@code pg_size_pretty}: bytes below 10 kB, then kB, MB, GB, TB at 10 times the unit, rounded. */
+    private static Expr sizePretty(Expr size) {
+        Long k = Lit.constLong(size);
+        if (k != null) {
+            return Lit.str(prettySize(k));
+        }
+        if (Lit.isNull(size)) {
+            return Lit.of(null, StringType.STRING);
+        }
+        String[] units = {"kB", "MB", "GB", "TB"};
+        List<CaseWhenClause> whens = new ArrayList<>();
+        whens.add(new CaseWhenClause(new BinaryPredicate(BinaryType.LT, size.clone(), new IntLiteral(10240L,
+                IntegerType.BIGINT)), new FunctionCallExpr("concat", List.of(new CastExpr(StringType.STRING,
+                size.clone()), Lit.str(" bytes")))));
+        long limit = 10240L;
+        long div = 1024L;
+        for (int i = 0; i < units.length; i++) {
+            limit *= 1024L;
+            Expr rounded = new CastExpr(StringType.STRING, new CastExpr(IntegerType.BIGINT,
+                    new FunctionCallExpr("round", List.of(new ArithmeticExpr(ArithmeticExpr.Operator.DIVIDE,
+                            size.clone(), new IntLiteral(div, IntegerType.BIGINT))))));
+            Expr text = new FunctionCallExpr("concat", List.of(rounded, Lit.str(" " + units[i])));
+            if (i == units.length - 1) {
+                return new CaseExpr(null, whens, text);
+            }
+            whens.add(new CaseWhenClause(new BinaryPredicate(BinaryType.LT, size.clone(),
+                    new IntLiteral(limit, IntegerType.BIGINT)), text));
+            div *= 1024L;
+        }
+        throw new IllegalStateException();
+    }
+
+    static String prettySize(long bytes) {
+        if (bytes < 10240L) {
+            return bytes + " bytes";
+        }
+        String[] units = {"kB", "MB", "GB", "TB"};
+        double v = bytes;
+        for (int i = 0; i < units.length; i++) {
+            v /= 1024d;
+            if (Math.abs(v) < 10240d || i == units.length - 1) {
+                return Math.round(v) + " " + units[i];
+            }
+        }
+        throw new IllegalStateException();
+    }
+
+    private static List<Expr> cloneAll(List<Expr> in) {
+        List<Expr> out = new ArrayList<>();
+        for (Expr e : in) {
+            out.add(e.clone());
+        }
+        return out;
     }
 
     private static <T> List<T> cap(List<T> in) {
@@ -705,7 +833,7 @@ final class PgFunctions {
             if (schema != null) {
                 return null;
             }
-            schema = session.currentSchema();
+            schema = effectiveSchema(session);
         } else if (schema.equals("information_schema") && PgRelations.informationSchemaRelation(rel) != null) {
             return (long) PgOids.hash("rel:information_schema." + rel);
         }
@@ -714,7 +842,7 @@ final class PgFunctions {
         }
         if (schema.equals("public") && CompatMetadata.getDatabase(session.context(), session.currentCatalog(),
                 "public").isEmpty()) {
-            schema = session.currentSchema();
+            schema = effectiveSchema(session);
             if (schema == null) {
                 return null;
             }
@@ -787,7 +915,7 @@ final class PgFunctions {
         for (Map.Entry<String, Integer> e : PgOids.catalogRelations().entrySet()) {
             m.put((long) e.getValue(), e.getKey());
         }
-        String current = session.currentSchema();
+        String current = effectiveSchema(session);
         for (CatalogSnapshot.Rel r : visibleRels(session, k).rels) {
             String prefix = r.ns.name().equals(current) ? "" : quoteIdent(r.ns.name()) + ".";
             m.put((long) r.oid, prefix + quoteIdent(r.name));
