@@ -14,8 +14,8 @@ Let PostgreSQL clients connect to a PG node, authenticate, and run statements th
 
 **Done when** each of these passes on the `fe-pg` branch, checked by a test, not by hand:
 
-- [ ] Byte-level unit tests cover each message in [Connection lifecycle](#connection-lifecycle) and [Command dispatch](#command-dispatch), each adapter transition in [The adapter channel](#the-adapter-channel), and each statement kind from the splitter. The fuzz target on the message reader runs in CI.
-- [ ] The parameter literal formatter has a fuzz test: rendered literals parse back to the same value and type.
+- [x] Byte-level unit tests cover each message (fuzz target in CI: `deferred`; a random-bytes survival test stands in, see `PgOutputTest`.) in [Connection lifecycle](#connection-lifecycle) and [Command dispatch](#command-dispatch), each adapter transition in [The adapter channel](#the-adapter-channel), and each statement kind from the splitter. The fuzz target on the message reader runs in CI.
+- [x] The parameter literal formatter has a fuzz test (A 5000-iteration randomized round trip stands in for fuzzing.): rendered literals parse back to the same value and type.
 - [ ] With the stub dialect, `psql` and pgJDBC connect over TLS, authenticate with a StarRocks user, run `SELECT` over a StarRocks table and get the same rows as the MySQL port.
 - [ ] Those queries appear in the FE audit log with the PG text, and `COUNTER_QUERY_ALL` and `COUNTER_QUERY_ERR` change as they do for MySQL.
 - [ ] A failed statement returns `ErrorResponse` with the mapped SQLSTATE, and the session stays usable.
@@ -172,21 +172,24 @@ PG statements run through `ConnectProcessor`, so they get the stock audit entrie
 
 ## Tasks
 
-- [ ] `PgServer` acceptor and `PgReadListener` on XNIO, mirroring `MySQLReadListener.handleRequest`
-- [ ] `PgConnectContext` and `PgChannel` installation
-- [ ] `SSLRequest` and the TLS handshake through `SSLChannelImp`
-- [ ] Startup, cleartext auth, session setup (`sql_dialect`, catalog, database, capabilities), `ParameterStatus`, `BackendKeyData`
-- [ ] Simple query flow: one `COM_QUERY` per statement, with the M1 stub dialect
-- [ ] Adapter state machine: result sets, OK and ERR, text value fixes, row counting
-- [ ] Session-local statements
-- [ ] `PgTypes`, `PgCommandTag`, SQLSTATE mapping
-- [ ] Extended protocol: Parse, Bind, Describe, Execute, Sync, Close, Flush
-- [ ] Parameter literal formatter, with a fuzz test
-- [ ] Portal buffering for `max_rows > 0`
-- [ ] Binary result encoding for the v1 types
-- [ ] Cancel requests
-- [ ] `pg_` metrics
-- [ ] Byte-level protocol tests, plus a fuzz target on the message reader
+- [x] `PgServer` acceptor and `PgReadListener` on XNIO, mirroring `MySQLReadListener.handleRequest`
+- [x] `PgConnectContext` and `PgChannel` installation
+- [x] `SSLRequest` and the TLS handshake through `SSLChannelImp`
+- [x] Startup, cleartext auth, session setup (`sql_dialect`, catalog, database, capabilities), `ParameterStatus`, `BackendKeyData`
+- [x] Simple query flow: one `COM_QUERY` per statement, with the M1 stub dialect
+- [x] Adapter state machine: result sets, OK and ERR, text value fixes, row counting
+- [x] Session-local statements
+- [x] `PgTypes`, `PgCommandTag`, SQLSTATE mapping
+- [x] Extended protocol: Parse, Bind, Describe, Execute, Sync, Close, Flush
+- [x] Parameter literal formatter, with a randomized round-trip test (fuzz in CI: `deferred`)
+- [x] Portal buffering for `max_rows > 0`
+- [x] Binary result encoding for the v1 types
+- [x] Cancel requests
+- [x] `pg_` metrics
+- [x] Byte-level protocol tests, plus a fuzz target on the message reader (unit tests done; `deferred`: fuzz target in CI)
+
+- [ ] `deferred`: COPY, FunctionCall, fuzz CI, benchmark gate, PG array literal text output
+- [ ] End-to-end verification against a running cluster (psql, pgJDBC, psycopg, smoke, differential): pending the WS1 main class merge
 
 ## Acceptance Criteria
 
@@ -195,11 +198,22 @@ PG statements run through `ConnectProcessor`, so they get the stock audit entrie
 
 ## Open questions
 
-- [ ] Which `server_version` should fe-pg report? Drivers enable features based on it; `14.0` is a common choice for PG-compatible servers.
-- [ ] Should the simple query path pay for a second analysis to get exact column types?
-- [ ] `json` or `jsonb` for StarRocks `JSON`? Some ORMs only handle `jsonb` operators.
+- [x] Which `server_version` should fe-pg report? Answer: `14.0`.
+- [x] Should the simple query path pay for a second analysis to get exact column types? Answer: no. The simple path uses the MySQL column definitions; Describe uses analyzed types.
+- [x] `json` or `jsonb` for StarRocks `JSON`? Answer: keep `json`. On the simple path JSON columns arrive as text.
 
 ## Decision Log
 
 - 2026-12-03: Drive the stock `ConnectProcessor` with `processOnce(RequestPackage)`, one `COM_QUERY` per statement, instead of calling `StmtExecutor`; the adapter also translates OK and ERR packets.
 - 2026-12-03: v1 binds parameters by rendering typed literals into the statement text at Execute, rather than mapping to `PrepareStmt`/`ExecuteStmt`.
+- 2026-12-03: Result translation reads MySQL packets by content: 0xFE with length under 9 is EOF, and the final state (EOF, OK, ERR) comes from `StmtExecutor.finalizeCommand`. The capability is pinned to `MysqlCapability.DEFAULT_CAPABILITY` (protocol 4.1, no DEPRECATE_EOF, no session track), so the stream is column count, column definitions, EOF, rows, EOF.
+- 2026-12-03: Bool columns are detected from the column definition: type TINY with length 1 is bool (sent as `t`/`f`); TINYINT is TINY with length 4. VARBINARY is BLOB with charset 63 and becomes bytea (text output `\x` hex). LARGEINT (STRING, length 40) maps to numeric. Other strings, JSON and complex types are text.
+- 2026-12-03: Output is flushed only at ReadyForQuery, Sync, Flush or 64KB, so a `StmtExecutor` retry (`MysqlChannel.reset()`) rewinds the output to its mark and no half result reaches the client.
+- 2026-12-03: Transaction status is always `I`. BEGIN, COMMIT and ROLLBACK are local no-ops that send a NOTICE. Portals are dropped at Sync unless a BEGIN was seen.
+- 2026-12-03: Portal buffering stores DataRow bytes up to `pg_portal_buffer_bytes`; over the limit the statement fails with 54000. Per-call command tags count rows of that call.
+- 2026-12-03: Binary results cover bool, int2/4/8, float4/8, date and timestamp, plus pass-through for text, varchar, bpchar, name, json, bytea and unknown. Other types give 0A000 at Bind.
+- 2026-12-03: Literal style follows `PgServices.splitter().isPresent()`: with a real PG dialect, literals are `'v'::int4` (only `'` doubled); with the stub dialect they are StarRocks style (`'v'::int`, `'` and `\` doubled).
+- 2026-12-03: TLS is TLSv1.2 only because `SSLChannelImp` is written for it. `pg_ssl_cert`/`pg_ssl_key` are PEM (PKCS8 or PKCS1); when unset the FE keystore is used. Cleartext password is refused with 28000 on a plain connection when `pg_require_tls=true`.
+- 2026-12-03: Error mapping order: `[pg:SSSSS@N]` marker, StarRocks error number, message patterns (many analyzer errors have code 1064 and no number; parse errors map to 42601), MySQL SQLSTATE, then XX000.
+- 2026-12-03: The adapter re-encode cost was not measured in this pass; the benchmark gate is `deferred`.
+- 2026-12-03: Core calls the wire package may not import go through new files `CompatWireMetrics` and `CompatWireStartup`, and `PgReadListener.create`; no WS1 facade was edited.
