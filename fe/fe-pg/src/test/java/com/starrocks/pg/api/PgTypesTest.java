@@ -14,9 +14,12 @@
 
 package com.starrocks.pg.api;
 
+import com.starrocks.type.ArrayType;
+import com.starrocks.type.BooleanType;
 import com.starrocks.type.DateType;
 import com.starrocks.type.FloatType;
 import com.starrocks.type.IntegerType;
+import com.starrocks.type.MapType;
 import com.starrocks.type.ScalarType;
 import com.starrocks.type.StringType;
 import com.starrocks.type.TypeFactory;
@@ -36,6 +39,18 @@ public class PgTypesTest {
         Assertions.assertEquals(PgTypes.TEXT, PgTypes.forStarRocks(StringType.STRING));
         Assertions.assertEquals(PgTypes.TEXT, PgTypes.forStarRocks(VarcharType.VARCHAR));
         Assertions.assertEquals(PgTypes.TEXT, PgTypes.forStarRocks(null));
+    }
+
+    @Test
+    public void testArrayMapping() {
+        Assertions.assertEquals(1007, PgTypes.forStarRocks(new ArrayType(IntegerType.INT)).oid());
+        Assertions.assertEquals(1016, PgTypes.forStarRocks(new ArrayType(IntegerType.BIGINT)).oid());
+        Assertions.assertEquals(1009, PgTypes.forStarRocks(new ArrayType(StringType.STRING)).oid());
+        Assertions.assertEquals(1000, PgTypes.forStarRocks(new ArrayType(BooleanType.BOOLEAN)).oid());
+        // PG has one array type per element type, whatever the nesting depth.
+        Assertions.assertEquals(1007, PgTypes.forStarRocks(new ArrayType(new ArrayType(IntegerType.INT))).oid());
+        Assertions.assertEquals(PgTypes.TEXT, PgTypes.forStarRocks(new ArrayType(new MapType(IntegerType.INT,
+                StringType.STRING))));
     }
 
     @Test

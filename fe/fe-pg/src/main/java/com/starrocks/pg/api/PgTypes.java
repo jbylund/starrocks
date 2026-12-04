@@ -14,6 +14,7 @@
 
 package com.starrocks.pg.api;
 
+import com.starrocks.type.ArrayType;
 import com.starrocks.type.PrimitiveType;
 import com.starrocks.type.ScalarType;
 import com.starrocks.type.StringType;
@@ -125,8 +126,21 @@ public final class PgTypes {
 
     /** The PG type a StarRocks column type is sent as. Never {@code null}; unmapped types are {@code text}. */
     public static PgType forStarRocks(Type type) {
+        if (type instanceof ArrayType) {
+            // A one-dimensional array of a mapped element type is that element's _name array type. PG has one
+            // array type per element type whatever the nesting depth, so ARRAY<ARRAY<INT>> is _int4 too.
+            Type item = ((ArrayType) type).getItemType();
+            while (item instanceof ArrayType) {
+                item = ((ArrayType) item).getItemType();
+            }
+            if (!item.isScalarType()) {
+                return TEXT;   // arrays of MAP or STRUCT: sent as text in v1
+            }
+            PgType array = byName("_" + forStarRocks(item).name());
+            return array != null ? array : TEXT;
+        }
         if (type == null || !type.isScalarType()) {
-            return TEXT;   // ARRAY, MAP, STRUCT: sent as text in v1
+            return TEXT;   // MAP, STRUCT: sent as text in v1
         }
         ScalarType scalar = (ScalarType) type;
         PrimitiveType p = scalar.getPrimitiveType();
