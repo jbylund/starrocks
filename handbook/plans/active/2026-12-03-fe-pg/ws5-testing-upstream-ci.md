@@ -87,15 +87,17 @@ Releases follow upstream release tags, not `main`. A tag gets the full matrix an
 
 ## Tasks
 
-- [ ] Compose cluster: leader, follower, PG observer, BE and Postgres, built from the `fe-pg` branch
-- [ ] Client smoke harness for each client in the matrix
-- [ ] MySQL-port differential runner and type normalization rules
-- [ ] PG connection class for the existing SQL tester, and the list of dual-dialect cases
-- [ ] Postgres differential runner and seed data
-- [ ] Catalog corpus replay, using the WS4 corpus file
-- [ ] Benchmark scenarios and result storage
-- [ ] Nightly merge job, diff guard, watch on the mirrored `ConnectProcessor` entry points, and failure routing
-- [ ] Release qualification job on upstream tags
+- [x] Compose cluster: leader, follower, PG observer, BE and Postgres, built from the `fe-pg` branch
+- [x] Client smoke harness for each client in the matrix
+- [x] MySQL-port differential runner and type normalization rules
+- [x] PG connection class for the existing SQL tester, and the list of dual-dialect cases
+- [x] Postgres differential runner and seed data
+- [x] Catalog corpus replay, using the WS4 corpus file
+- [x] Benchmark scenarios and result storage
+- [x] Nightly merge job, diff guard, watch on the mirrored `ConnectProcessor` entry points, and failure routing
+- [ ] Release qualification job on upstream tags (`deferred`)
+- [ ] pgx, DBeaver, Metabase, Grafana and dbt harnesses (`deferred`); benchmark gates (`deferred`); failover and forwarding tests, view round trip, fuzzing (`deferred`)
+- [ ] Verify the compose cluster against a real build (blocked: baseline build failed on a 403 from the Maven mirror; run `test/fe-pg/cluster/up.sh --output <output>`)
 
 ## Acceptance Criteria
 
@@ -110,3 +112,6 @@ WS5 is done for a milestone when that milestone's gate in the [overview roadmap]
 ## Decision Log
 
 - 2026-12-03: Releases are qualified on upstream release tags; the nightly merge against `main` is an early warning only.
+- 2026-12-03: WS5 files live under `test/fe-pg/`, `test/lib/pg_lib.py` and `.github/workflows/fe-pg-*.yml`; no existing file is edited. The SQL tester keeps `MysqlLib`; `test/fe-pg/sqltester/run_pg.py` swaps in `PgLib` at start-up.
+- 2026-12-03: The BE comes from `starrocks/be-ubuntu:4.1.8`, the newest tag on Docker Hub (no 4.2.x, no recent main nightly). FEs run the mounted build in `starrocks/fe-ubuntu:4.1.7` (JDK 17). The observer main class is an env override until WS1 lands.
+- 2026-12-03: Harness validated against `postgres:14` only (30 of 30 smoke checks, corpus replay self-test); the cluster and the fe-pg-facing runs are unverified until a build exists.
