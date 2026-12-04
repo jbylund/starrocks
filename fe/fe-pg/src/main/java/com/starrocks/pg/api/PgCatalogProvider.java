@@ -32,4 +32,14 @@ public interface PgCatalogProvider {
 
     /** Session functions such as {@code version()} and {@code current_setting(..)}, or empty. */
     Optional<Expr> resolveFunction(String name, List<Expr> args, PgSession session);
+
+    /**
+     * Set-returning catalog functions used in {@code FROM}, such as {@code pg_get_keywords()} or
+     * {@code pg_partition_ancestors('16387')}, as a ValuesRelation, or empty. WS3 calls it for every function call in
+     * {@code FROM} (name lower-cased, {@code pg_catalog.} stripped) before trying StarRocks table functions. Arguments
+     * are the built expressions; implementations may require them to be constants.
+     */
+    default Optional<Relation> resolveTableFunction(String name, List<Expr> args, PgSession session) {
+        return Optional.empty();
+    }
 }

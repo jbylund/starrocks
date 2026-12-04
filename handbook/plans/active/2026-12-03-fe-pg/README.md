@@ -235,6 +235,7 @@ final class PgTypes {
 interface PgCatalogProvider {
     Optional<Relation> resolveRelation(QualifiedName name, PgSession session, PgCatalogHints hints);   // pg_catalog.* -> ValuesRelation
     Optional<Expr> resolveFunction(String name, List<Expr> args, PgSession session); // version(), current_setting(), ...
+    default Optional<Relation> resolveTableFunction(String name, List<Expr> args, PgSession session); // FROM pg_get_keywords()
 }
 
 // WS2 provides, everyone reads: per-connection PG state.
@@ -328,3 +329,4 @@ M1 comes before the parser and catalog work. It tests the riskiest assumption fi
 - 2026-12-03: Builds run in the `starrocks/dev-env-ubuntu` image against public Maven repositories.
 - 2026-12-03: Added `PgConfig` (every `pg.conf` key with its default, in one coordinator-owned class) and `PgProtocolServer`, so WS1's main class starts WS2's listener through `PgServices` with no shared file. The compat import rule exempts `com.starrocks.pg.api`, `com.starrocks.pg.compat` and `com.starrocks.pg.wire.adapter`, the WS2 package for classes that must subclass core types (`PgConnectContext`, `PgChannel`). AST, type and `com.starrocks.catalog` data classes, plus `ConnectContext` and `SessionVariable`, may be used anywhere.
 - 2026-12-03: `com.starrocks.pg.StarRocksFE` lives in `fe-server` as a new file, not in `fe-pg`: it extends `com.starrocks.StarRocksFE`, which is in `fe-server`, and `fe-server` already depends on `fe-pg`. It is still a new file, so the diff guard is unaffected.
+- 2026-12-04: Added `PgCatalogProvider.resolveTableFunction` (default empty), because psql and pgJDBC call set-returning catalog functions in `FROM` (`pg_get_keywords()`, `pg_partition_ancestors(oid)`), which `resolveRelation` cannot express. Found by the first integrated corpus replay.
