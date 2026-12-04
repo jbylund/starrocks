@@ -79,6 +79,23 @@ The node exposes these metrics on the FE `/metrics` endpoint, next to the stock 
 
 PostgreSQL queries also count in the stock query metrics and the audit log.
 
+## JSON functions
+
+fe-pg translates the PostgreSQL JSON operators and functions to the StarRocks `JSON` type. `json` and `jsonb` both map to `JSON`.
+
+- Supported: `->` and `->>` with a constant key or integer index (negative indexes count from the end), `#>` and `#>>` with a constant path, `json(b)_extract_path(_text)`, `?`, `?|`, `?&`, `@>`, `<@`, `json(b)_array_elements(_text)` (with `WITH ORDINALITY`), `json(b)_array_length`, `json(b)_each(_text)`, `json(b)_object_keys`, `json(b)_typeof`, `json(b)_to_record` and `json(b)_to_recordset` with a column definition list, `to_json(b)` of a scalar, `json(b)_build_array`, `json(b)_agg` and `json(b)_object_agg`. Also, `date - date` returns an integer number of days.
+- `json(b)_to_record` and `json(b)_to_recordset` become one `CAST(<json> AS STRUCT<...>)`, so the document is parsed once however many fields you read. Prefer them to many `->>` reads of the same document. `DECIMAL`, `DATE` and `TIMESTAMP` fields are read as text and cast after the struct.
+- Differences from PostgreSQL:
+  - A key that contains a double quote is not supported in a path.
+  - A JSON `null` read with `->` is a SQL `NULL`, and `json(b)_typeof` of it is `NULL`. `->>` is the same as in PostgreSQL.
+  - A scalar document read with an index (`'5'::jsonb -> 0`) returns the scalar, where PostgreSQL returns `NULL`.
+  - Records, `json(b)_array_elements` and `json(b)_each` of the wrong kind of document (a scalar for a record, a non-array for elements) return `NULL` or no rows, where PostgreSQL raises an error. A field that cannot be converted to the column type is `NULL`.
+  - Keys match by exact case. When a key appears twice in a document, the first value wins, where PostgreSQL keeps the last.
+  - `json(b)_typeof` reads a JSON string whose text is `null`, `true` or a number as that type.
+  - `@>` and `<@` on JSON match top-level keys and arrays; an object nested inside an object must be equal, not a subset.
+  - A path and a key list for `#>`, `?|` and `?&` must be constants. `jsonb_set`, `jsonb_insert`, `jsonb_strip_nulls`, `jsonb || jsonb`, `jsonb - key`, `#-`, `JSON_VALUE`, `JSON_QUERY` and `JSON_EXISTS` are not supported.
+  - `SELECT *` next to a lateral record, and `json(b)_each` in a select list, are not supported.
+
 ## Limitations in this version
 
 - Transactions: `BEGIN`, `START TRANSACTION`, `COMMIT` and `ROLLBACK` are accepted as no-ops and return a notice. StarRocks transaction behavior applies.

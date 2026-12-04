@@ -79,6 +79,23 @@ fe-pg 读取 `$STARROCKS_HOME` 下的 `conf/pg.conf`。格式与 `fe.conf` 相�
 
 PostgreSQL 查询同样计入原有的查询指标和审计日志。
 
+## JSON 函数
+
+fe-pg 将 PostgreSQL 的 JSON 运算符和函数转换为 StarRocks 的 `JSON` 类型。`json` 和 `jsonb` 都映射为 `JSON`。
+
+- 支持：带常量键或整数下标的 `->` 和 `->>`（负下标从末尾计数）、带常量路径的 `#>` 和 `#>>`、`json(b)_extract_path(_text)`、`?`、`?|`、`?&`、`@>`、`<@`、`json(b)_array_elements(_text)`（含 `WITH ORDINALITY`）、`json(b)_array_length`、`json(b)_each(_text)`、`json(b)_object_keys`、`json(b)_typeof`、带列定义列表的 `json(b)_to_record` 和 `json(b)_to_recordset`、标量的 `to_json(b)`、`json(b)_build_array`、`json(b)_agg` 和 `json(b)_object_agg`。另外，`date - date` 返回整数天数。
+- `json(b)_to_record` 和 `json(b)_to_recordset` 转换为一个 `CAST(<json> AS STRUCT<...>)`，因此无论读取多少个字段，文档只解析一次。相比对同一文档多次使用 `->>`，建议使用这两个函数。`DECIMAL`、`DATE` 和 `TIMESTAMP` 字段先按文本读取，再在 STRUCT 之后转换。
+- 与 PostgreSQL 的差异：
+  - 路径中不支持包含双引号的键。
+  - 用 `->` 读取的 JSON `null` 是 SQL `NULL`，其 `json(b)_typeof` 也是 `NULL`。`->>` 与 PostgreSQL 相同。
+  - 对标量文档使用下标（`'5'::jsonb -> 0`）返回该标量，而 PostgreSQL 返回 `NULL`。
+  - 对类型不符的文档使用 record、`json(b)_array_elements` 和 `json(b)_each`（record 的输入是标量，或 elements 的输入不是数组）时，返回 `NULL` 或无行，而 PostgreSQL 会报错。无法转换为列类型的字段为 `NULL`。
+  - 键按大小写精确匹配。文档中同一个键出现两次时，取第一个值，而 PostgreSQL 保留最后一个。
+  - `json(b)_typeof` 会把文本为 `null`、`true` 或数字的 JSON 字符串读作相应类型。
+  - JSON 上的 `@>` 和 `<@` 匹配顶层键和数组；嵌套在对象内的对象必须相等，而不是子集。
+  - `#>`、`?|` 和 `?&` 的路径和键列表必须是常量。不支持 `jsonb_set`、`jsonb_insert`、`jsonb_strip_nulls`、`jsonb || jsonb`、`jsonb - key`、`#-`、`JSON_VALUE`、`JSON_QUERY` 和 `JSON_EXISTS`。
+  - 不支持在横向 record 旁使用 `SELECT *`，也不支持在选择列表中使用 `json(b)_each`。
+
 ## 当前版本的限制
 
 - 事务：`BEGIN`、`START TRANSACTION`、`COMMIT` 和 `ROLLBACK` 被当作空操作接受，并返回一条通知。实际遵循 StarRocks 的事务行为。
