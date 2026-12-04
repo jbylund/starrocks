@@ -1,0 +1,83 @@
+# fe-pg: checks on pull requests into the fe-pg branch of the fork.
+# Runs only on jbylund/starrocks. It must never run on the upstream repository.
+name: fe-pg PR
+
+on:
+  pull_request:
+    branches: [fe-pg]
+
+concurrency:
+  group: fe-pg-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM_REPO: StarRocks/starrocks
+
+jobs:
+  diff-guard:
+    name: Diff guard (only Core-changes files may change)
+    if: github.repository == 'jbylund/starrocks'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch upstream main
+        run: |
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --no-tags upstream main
+      - name: Diff guard
+        run: test/fe-pg/ci/diff_guard.sh --upstream upstream/main --head HEAD
+
+  harness-tests:
+    name: Harness self-tests and static checks
+    if: github.repository == 'jbylund/starrocks'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install harness dependencies
+        run: |
+          python -m venv .venv-fepg
+          .venv-fepg/bin/pip install -r test/fe-pg/requirements.txt
+      - name: Comparison-rule and query-file tests
+        run: .venv-fepg/bin/python -m pytest -q -p no:cacheprovider test/fe-pg/tests
+      - name: Compose file parses
+        run: STARROCKS_OUTPUT=/nonexistent docker compose -f test/fe-pg/cluster/docker-compose.yml config --quiet
+      - name: Shell syntax
+        run: for f in test/fe-pg/cluster/*.sh test/fe-pg/ci/*.sh test/fe-pg/clients/run_smoke.sh; do bash -n "$f"; done
+
+  fe-pg-unit-tests:
+    name: fe-pg unit tests
+    if: github.repository == 'jbylund/starrocks'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect module
+        id: module
+        run: |
+          if [ -f fe/fe-pg/pom.xml ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "fe/fe-pg does not exist yet; skipping"
+          fi
+      - uses: actions/cache@v4
+        if: steps.module.outputs.present == 'true'
+        with:
+          path: ~/.m2/repository
+          key: fe-pg-m2-${{ hashFiles('fe/**/pom.xml') }}
+          restore-keys: fe-pg-m2-
+      - name: Run fe-pg tests in the dev-env image
+        if: steps.module.outputs.present == 'true'
+        run: |
+          docker run --rm -v "$PWD:$PWD" -v "$HOME/.m2:/root/.m2" -w "$PWD" \
+            -e STARROCKS_THIRDPARTY=/var/local/thirdparty -e MAVEN_OPTS=-Xmx6g \
+            starrocks/dev-env-ubuntu:latest \
+            bash -c "cd fe && mvn -B -pl fe-pg -am -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false -Dtest='com.starrocks.pg.**' test"
