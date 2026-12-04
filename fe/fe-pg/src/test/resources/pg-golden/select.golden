@@ -239,3 +239,9 @@ select tmp.o[1] from (select i.indoption as o from pg_catalog.pg_index i) tmp
 >>> SELECT `tmp`.`o`[if((1 + 1) >= 1, 1 + 1, NULL)] AS `o`
 FROM (SELECT `i`.`indoption` AS `o`
 FROM ((VALUES)) `i`) `tmp`
+----
+select pol.polname, case when pol.polroles = '{0}' then null else array(select rolname from pg_catalog.pg_roles where oid = any (pol.polroles) order by 1) end from pg_catalog.pg_policy pol
+>>> SELECT `pol`.`polname`, CASE WHEN (`pol`.`polroles` = (CAST((['0']) AS ARRAY<INT>))) THEN NULL ELSE (array_filter((SELECT array_agg(`rolname` ORDER BY `rolname` ASC NULLS LAST)
+FROM ((VALUES('root', TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, -1, '********', NULL, TRUE, NULL, 10))) `pg_roles`), array_map(__pg_k -> array_contains(`pol`.`polroles`, `__pg_k`), (SELECT array_agg(`oid` ORDER BY `rolname` ASC NULLS LAST)
+FROM ((VALUES('root', TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, -1, '********', NULL, TRUE, NULL, 10))) `pg_roles`)))) END AS `array`
+FROM ((VALUES)) `pol`

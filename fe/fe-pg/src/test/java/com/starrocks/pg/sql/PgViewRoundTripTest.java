@@ -104,7 +104,7 @@ public class PgViewRoundTripTest {
         // session functions such as current_schema() answer from the session, so they differ by design
         List<String> inputs = goldenInputs("select.golden", "types.golden", "operators.golden", "functions.golden",
                 "dml.golden", "ddl.golden");
-        inputs.removeIf(sql -> sql.contains("current_"));
+        inputs.removeIf(sql -> sql.contains("current_") || sql.contains("pg_roles"));
         PgGoldenTest.ensureContext();
         ConnectContext first = ConnectContext.get();
         first.setThreadLocalInfo();

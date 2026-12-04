@@ -666,7 +666,11 @@ final class PgExprBuilder {
                 return new InPredicate(build(s.getTestexpr()), new Subquery(query), true);
             }
             case ARRAY_SUBLINK: {
-                Expr array = PgSubqueryRewriter.arraySubquery(query);
+                Expr array = PgSubqueryRewriter.membershipArray(st.queries.query(s.getSubselect().getSelectStmt()),
+                        () -> st.queries.query(s.getSubselect().getSelectStmt()));
+                if (array == null) {
+                    array = PgSubqueryRewriter.arraySubquery(query);
+                }
                 if (array == null) {
                     throw PgParsingException.unsupported("ARRAY(subquery) of this query");
                 }

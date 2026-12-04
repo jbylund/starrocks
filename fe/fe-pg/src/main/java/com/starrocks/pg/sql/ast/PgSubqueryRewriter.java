@@ -290,6 +290,82 @@ final class PgSubqueryRewriter {
         return new Subquery(new QueryStatement(r));
     }
 
+    /**
+     * {@code ARRAY(SELECT v FROM R WHERE k = ANY(outer_array) AND p ORDER BY o)}, where the array is an outer column that
+     * StarRocks cannot use in a subquery predicate: the values and the keys of R are aggregated once, and the values whose key
+     * is in the outer array are kept with {@code array_filter}. The query is built twice, once for each aggregate; null when
+     * the subquery has no such membership test.
+     */
+    static Expr membershipArray(QueryStatement first, java.util.function.Supplier<QueryStatement> again) {
+        int at = membershipIndex(first);
+        if (at < 0 || membershipIndex(again.get()) != at) {
+            return null;
+        }
+        QueryStatement second = again.get();
+        SelectRelation keysSelect = (SelectRelation) first.getQueryRelation();
+        Expr membership = conjuncts(keysSelect.getPredicate()).get(at);
+        Expr outerArray = membership.getChild(0);
+        Expr key = membership.getChild(1);
+        SelectListItem item = keysSelect.getSelectList().getItems().get(0);
+        // ORDER BY 1 and ORDER BY <alias> mean the value; keep them so when the select item becomes the key
+        List<com.starrocks.sql.ast.OrderByElement> order = new ArrayList<>();
+        for (com.starrocks.sql.ast.OrderByElement o : keysSelect.getOrderBy()) {
+            Expr k = o.getExpr();
+            if (k instanceof com.starrocks.sql.ast.expression.IntLiteral i && i.getValue() == 1
+                    || k instanceof SlotRef ref && ref.getQualifiedName().getParts().size() == 1
+                    && ref.getQualifiedName().getParts().get(0).equalsIgnoreCase(item.getAlias())) {
+                k = item.getExpr().clone();
+            }
+            order.add(new com.starrocks.sql.ast.OrderByElement(k, o.getIsAsc(), o.getNullsFirstParam()));
+        }
+        keysSelect.setOrderBy(order);
+        item.setExpr(key.clone());
+        withoutConjunct(keysSelect, at);
+        withoutConjunct((SelectRelation) second.getQueryRelation(), at);
+        Expr keys = arraySubquery(first);
+        Expr values = arraySubquery(second);
+        if (keys == null || values == null) {
+            return null;
+        }
+        Expr lambda = new com.starrocks.sql.ast.expression.LambdaFunctionExpr(List.of(
+                new FunctionCallExpr("array_contains", List.of(outerArray.clone(),
+                        new SlotRef(com.starrocks.sql.ast.QualifiedName.of(List.of("__pg_k"))))),
+                new com.starrocks.sql.ast.expression.LambdaArgument("__pg_k")));
+        return new FunctionCallExpr("array_filter", List.of(values, new FunctionCallExpr("array_map", List.of(lambda, keys))));
+    }
+
+    private static void withoutConjunct(SelectRelation r, int at) {
+        List<Expr> parts = conjuncts(r.getPredicate());
+        parts.remove(at);
+        r.setPredicate(and(parts));
+    }
+
+    /** The index of the one conjunct {@code array_contains(outer array, inner key)}, or -1. */
+    private static int membershipIndex(QueryStatement q) {
+        if (!(q.getQueryRelation() instanceof SelectRelation r) || !simple(r, true)
+                || r.getRelation() instanceof com.starrocks.sql.ast.TableFunctionRelation) {
+            return -1;
+        }
+        Set<String> innerNames = new HashSet<>();
+        names(r.getRelation(), innerNames);
+        List<Expr> parts = conjuncts(r.getPredicate());
+        int found = -1;
+        for (int i = 0; i < parts.size(); i++) {
+            Expr c = parts.get(i);
+            int kind = kind(c, innerNames);
+            if (kind == INNER) {
+                continue;
+            }
+            if (c instanceof FunctionCallExpr f && f.getFunctionName().equals("array_contains") && found < 0
+                    && kind(f.getChild(0), innerNames) == OUTER && kind(f.getChild(1), innerNames) == INNER) {
+                found = i;
+            } else {
+                return -1;
+            }
+        }
+        return found;
+    }
+
     private static boolean simple(SelectRelation r) {
         return simple(r, false);
     }
