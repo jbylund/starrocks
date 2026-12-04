@@ -52,6 +52,12 @@ fepg_sql -e "ALTER SYSTEM ADD BACKEND \"$FEPG_IP_BE:9050\""
 
 wait_for "3 frontends alive" 300 bash -c "[ \"\$($(declare -f fepg_sql alive_count); alive_count 'SHOW FRONTENDS')\" = 3 ]"
 wait_for "backend alive" 300 bash -c "[ \"\$($(declare -f fepg_sql alive_count); alive_count 'SHOW BACKENDS')\" = 1 ]"
+
+# The FE is built from upstream main, but the BE image is the newest release (4.1.x). Main's global late
+# materialization plans _tablet_id_/_source_id_ columns that the 4.1 BE rejects, so turn it off for the cluster.
+# One BE means one replica.
+fepg_sql -e "SET GLOBAL enable_global_late_materialization = false"
+fepg_sql -e "ADMIN SET FRONTEND CONFIG ('default_replication_num' = '1')"
 wait_for "postgres healthy" 60 bash -c "[ \"\$(docker inspect -f '{{.State.Health.Status}}' fepg-$FEPG_INSTANCE-postgres)\" = healthy ]"
 # The cluster is ready when the observer answers on its own MySQL port too.
 wait_for "observer MySQL port" 120 docker exec fepg-$FEPG_INSTANCE-fe-observer mysql -h127.0.0.1 -P9030 -uroot -e 'select 1'
