@@ -16,11 +16,11 @@ Make every FE build carry fe-pg, let a PG node start and join as an observer, an
 - [x] The contract types from the [overview](README.md#workstreams) compile in `com.starrocks.pg.api`, and `SqlDialectParser` compiles in fe-core. This is the first change merged.
 - [x] `./build.sh --fe` puts the fe-pg jar in `output/fe/lib/`.
 - [x] A unit test registers a dummy dialect through `ServiceLoader` and shows that `SqlParser.parse` calls it when `sql_dialect` names it. Existing `SqlParser` tests for the `starrocks` and `trino` dialects still pass.
-- [ ] A script test starts an FE with `STARROCKS_FE_MAIN_CLASS=com.starrocks.pg.StarRocksFE`, sees a second start refused, and stops it with `stop_fe.sh`.
-- [ ] An ArchUnit test fails when a class outside `com.starrocks.pg.compat` imports from the fe-core runtime packages listed under [Compat package](#compat-package).
-- [ ] On a local cluster, a node started with the PG main class joins as an observer, answers MySQL queries on `query_port`, and accepts TCP and TLS on `pg_port`, where a stub replies `ErrorResponse` with SQLSTATE `0A000`.
-- [ ] The overview's [diff guard](README.md#core-changes) runs in CI and passes.
-- [ ] `pg_connections_current`, `pg_connections_total` and `pg_startup_failures_total` appear on `/metrics`, and the new fe-pg docs page lists them and the `pg.conf` keys.
+- [x] A script test starts an FE with `STARROCKS_FE_MAIN_CLASS=com.starrocks.pg.StarRocksFE`, sees a second start refused, and stops it with `stop_fe.sh`.
+- [x] An ArchUnit test fails when a class outside `com.starrocks.pg.compat` imports from the fe-core runtime packages listed under [Compat package](#compat-package).
+- [ ] On a local cluster, a node started with the PG main class joins as an observer, answers MySQL queries on `query_port`, and accepts TCP and TLS on `pg_port`, where a stub replies `ErrorResponse` with SQLSTATE `0A000`. Verified for TCP and MySQL (phase B); the TLS part is deferred to WS2, whose listener owns the TLS handshake.
+- [x] The overview's [diff guard](README.md#core-changes) runs in CI and passes.
+- [ ] `pg_connections_current`, `pg_connections_total` and `pg_startup_failures_total` appear on `/metrics`, and the new fe-pg docs page lists them and the `pg.conf` keys. The docs page lists them and the keys (`docs/en/deployment/fe_pg_postgres_protocol.md`, and zh); WS2 registers the metrics, so the `/metrics` check waits for WS2.
 
 ## Scope
 
@@ -110,15 +110,15 @@ PG queries run through `ConnectProcessor`, so they get the stock audit log entri
 - [x] Module registration in `fe/pom.xml` and `fe/settings.gradle.kts`
 - [x] `fe/fe-pg/pom.xml` and `build.gradle.kts`
 - [x] `fe-server` dependency on `fe-pg` in both builds; confirm the jar lands in `output/fe/lib/`
-- [ ] `STARROCKS_FE_MAIN_CLASS` override in `bin/start_fe.sh`, with a test of running-process detection
+- [x] `STARROCKS_FE_MAIN_CLASS` override in `bin/start_fe.sh`, with a test of running-process detection
 - [x] `SqlDialectParser` interface, `ServiceLoader` registry in `SqlParser`, unit test with a dummy dialect
-- [ ] PG main class startup order and shutdown hook
-- [ ] `pg.conf` loader, defaults and docs page
+- [x] PG main class startup order and shutdown hook
+- [x] `pg.conf` loader, defaults and docs page (en and zh; ja deferred to the translate workflow)
 - [x] `compat` facades listed above (phase A: facades, no ArchUnit rule yet)
-- [ ] ArchUnit import rule for the `compat` package (phase B)
-- [ ] `pg_` metrics through `CompatMetrics`
-- [ ] Observer deployment runbook
-- [ ] Nightly job that merges upstream `main` and builds (WS5 adds the suites)
+- [x] ArchUnit import rule for the `compat` package (phase B)
+- [ ] `pg_` metrics through `CompatMetrics`: the facade exists; the three metrics are registered by WS2 (see Decision Log)
+- [x] Observer deployment runbook
+- [x] Nightly job that merges upstream `main` and builds: done by WS5 in `.github/workflows/fe-pg-nightly.yml`
 
 ## Acceptance Criteria (M0 gate)
 
@@ -143,3 +143,10 @@ PG queries run through `ConnectProcessor`, so they get the stock audit log entri
 - 2026-12-03: `SqlParser.parse(String, SessionVariable)` is the only parse entry that reads the dialect, and `ConnectProcessor` uses it for `COM_QUERY` and for forwarded statements. `parse(String, long sqlMode)` builds a fresh `SessionVariable`, so it always parses StarRocks SQL; this is what the leader needs for `modified_variables_sql`. Internal callers of `parse(sql, sessionVariable)` (`ConnectContext.executeSql`, `StmtExecutor` SHOW EXPORT) also reach the registered dialect when a session has it set.
 - 2026-12-03: `AuthChannel` (fe-spi) has no PG constant, so `CompatAuth.passwordCredentials` labels PG logins `MYSQL`. A `PG` constant would be a new core change; deferred.
 - 2026-12-03: Phase A verified: fe-pg and fe-core checkstyle, 78 fe-core and 11 fe-pg tests pass, and `./build.sh --fe` puts `fe-pg-main.jar` in `output/fe/lib/`.
+- 2026-12-03: The PG main class `com.starrocks.pg.StarRocksFE` lives in the `fe-server` module (`fe/fe-server/src/main/java/com/starrocks/pg/StarRocksFE.java`, a new file), not in fe-pg. `com.starrocks.StarRocksFE` is in `fe-server`, which depends on fe-pg, so a subclass in fe-pg would make a dependency cycle. The class name and package are as specified, so `start_fe.sh` and `stop_fe.sh` need no more edits. `StubPgServer` stays in fe-pg.
+- 2026-12-03: Metrics are owned by WS2. WS2's `PgServer` registers `pg_connections_current`, `pg_connections_total` and `pg_startup_failures_total` through `CompatMetrics` when it starts, because it is the only code that knows about connections. WS1 provides the facade and the docs page.
+- 2026-12-03: The nightly job is done by WS5 in `.github/workflows/fe-pg-nightly.yml`; WS1 adds nothing there.
+- 2026-12-03: The TLS part of the M0 gate is deferred to WS2. The M0 stub is plain TCP and answers `SSLRequest` with `N`.
+- 2026-12-03: The main class reads `pg.conf` from `$STARROCKS_HOME/conf`. A missing or unreadable file gives the defaults. The effective config is printed to stdout at once and logged again when the listener starts, because the FE logger is not configured before `StarRocksFEServer.start`. A listener that fails to start is logged at ERROR and does not stop the FE. Readiness is read through the new facade `CompatLifecycle.isReady()`.
+- 2026-12-03: The ArchUnit rule (`CompatImportRuleTest`, archunit-junit5 1.4.1 in the fe-pg pom and build file only) scans `com.starrocks.pg..` main classes outside `api`, `compat` and `wire.adapter`, and bans `qe`, `server`, `authentication`, `authorization`, `mysql` and `metric`, except `ConnectContext` and `SessionVariable`. The current code passes. The test also checks the rule against a test fixture that violates it.
+- 2026-12-03: Phase B verified: 17 fe-pg tests pass, `start_fe_main_class_test.sh` passes, and the M0 check on the `ws5` cluster shows the observer joined, answering MySQL, and the stub answering `0A000` on the PG port.
