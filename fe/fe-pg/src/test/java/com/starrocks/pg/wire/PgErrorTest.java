@@ -85,4 +85,19 @@ public class PgErrorTest {
         Assertions.assertEquals(8, e.position());
         Assertions.assertEquals("ERROR", e.severity());
     }
+
+    @Test
+    public void realAnalyzerMessagesMapToTheirSqlStates() {
+        String[][] cases = {
+                {"Getting analyzing error. Detail message: No database selected.", "3D000"},
+                {"Getting syntax error at line 1, column 0. Detail message: Unexpected input 'selec'.", "42601"},
+                {"Getting analyzing error. Detail message: Unknown table 'information_schema.nosuch'.", "42P01"},
+                {"Getting analyzing error. Detail message: Column 'nosuchcol' cannot be resolved.", "42703"},
+                {"Getting analyzing error from line 1, column 7 to line 1, column 18. Detail message: "
+                        + "No matching function with signature: pg_sleep(tinyint(4)).", "42883"},
+        };
+        for (String[] c : cases) {
+            Assertions.assertEquals(c[1], PgError.fromMysqlError(1064, "42000", c[0]).sqlState(), c[0]);
+        }
+    }
 }

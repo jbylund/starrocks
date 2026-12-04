@@ -50,6 +50,8 @@ public final class PgError {
                     + "|lacks the privilege|privilege .* required", "42501"},
             {"(?i)query (was )?cancel+ed|cancel+ed|cancel+ing|reach(ed)? (its )?timeout|query timeout|timeout",
                     "57014"},
+            {"(?i)no matching function|unknown function|function .* not found", "42883"},
+            {"(?i)no database selected", "3D000"},
             {"(?i)division by zero|divide by zero", "22012"},
             {"(?i)already exists", "42P07"},
             {"(?i)too many connections", "53300"},

@@ -48,6 +48,7 @@ under the License.
             <artifactId>fe-core</artifactId>
         </dependency>
 
+
         <dependency>
             <groupId>com.google.protobuf</groupId>
             <artifactId>protobuf-java</artifactId>
@@ -153,4 +154,38 @@ under the License.
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <!-- fe-core's test utilities (UtFrameUtils, StarRocksAssert). fe-core publishes no test-jar; in a reactor
+             test run (-pl fe-pg -am test) Maven resolves this test-jar to fe-core/target/test-classes, but a
+             package run cannot. So the dependency is active only when tests run, and a -DskipTests build
+             (build.sh) skips compiling fe-pg's tests instead of failing to resolve it. -->
+        <profile>
+            <id>fe-pg-tests</id>
+            <activation>
+                <property>
+                    <name>!skipTests</name>
+                </property>
+            </activation>
+            <dependencies>
+                <dependency>
+                    <groupId>com.starrocks</groupId>
+                    <artifactId>fe-core</artifactId>
+                    <version>${project.version}</version>
+                    <type>test-jar</type>
+                    <scope>test</scope>
+                </dependency>
+            </dependencies>
+        </profile>
+        <profile>
+            <id>fe-pg-skip-tests</id>
+            <activation>
+                <property>
+                    <name>skipTests</name>
+                </property>
+            </activation>
+            <properties>
+                <maven.test.skip>true</maven.test.skip>
+            </properties>
+        </profile>
+    </profiles>
 </project>
