@@ -214,13 +214,14 @@ public final class PgProtocolHandler {
                 inTxBlock = false;
             }
         }
+        // ParameterStatus goes out when the setting changes, so before the command completes
+        sendChangedParameters(before);
         if (r.rows != null) {
             LocalStatements.writeRows(out, r);
-            out.begin('C').cstring(r.tag + " " + r.rows.size()).end();
+            out.begin('C').cstring(r.tag).end();
         } else {
             out.begin('C').cstring(r.tag).end();
         }
-        sendChangedParameters(before);
         return true;
     }
 

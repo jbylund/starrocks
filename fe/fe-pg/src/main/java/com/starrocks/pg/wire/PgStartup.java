@@ -194,10 +194,10 @@ public final class PgStartup {
             return fatal(channel, out, "22023", "invalid value for parameter \"client_encoding\": \"" + encoding
                     + "\"; only UTF8 is supported");
         }
-        if (config.requireTls() && !tlsActive) {
+        Optional<PgError> refusal = tlsRefusal(config, tlsActive);
+        if (refusal.isPresent()) {
             metrics.authFailed();
-            return fatal(channel, out, "28000", "connection requires TLS: password authentication is refused "
-                    + "on a plain connection (pg_require_tls=true); connect with sslmode=require");
+            return fatal(channel, out, refusal.get().sqlState(), refusal.get().message());
         }
         // cleartext password
         out.begin('R').int4(3).end();
@@ -268,6 +268,15 @@ public final class PgStartup {
         ctx.setStartTime();
         channel.startReading(listener);
         return true;
+    }
+
+    /** Cleartext password authentication is refused on a plain connection while {@code pg_require_tls} is true. */
+    static Optional<PgError> tlsRefusal(PgConfig config, boolean tlsActive) {
+        if (config.requireTls() && !tlsActive) {
+            return Optional.of(PgError.fatal("28000", "connection requires TLS: password authentication is refused "
+                    + "on a plain connection (pg_require_tls=true); connect with sslmode=require"));
+        }
+        return Optional.empty();
     }
 
     private static boolean isUtf8(String enc) {
