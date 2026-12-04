@@ -1,0 +1,6 @@
+# fe-pg WS5 harness dependencies. Install into .venv-fepg/ (see README.md).
+pytest>=8.0
+psycopg[binary]>=3.2
+psycopg2-binary>=2.9
+SQLAlchemy>=2.0
+PyMySQL>=1.1

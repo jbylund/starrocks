@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Start the fe-pg WS5 test cluster and wait until every node is alive.
+#   up.sh [--output DIR] [--pg] [--fe-image IMG] [--be-image IMG]
+#   --output DIR   build output holding fe/ (default: $STARROCKS_OUTPUT or <repo>/output)
+#   --pg           start the observer with com.starrocks.pg.StarRocksFE (needs WS1 in the build)
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --output) STARROCKS_OUTPUT="$(CDPATH= cd "$2" && pwd)"; export STARROCKS_OUTPUT; shift 2 ;;
+        --pg) export FEPG_OBSERVER_MAIN_CLASS=com.starrocks.pg.StarRocksFE; shift ;;
+        --fe-image) export FEPG_FE_IMAGE="$2"; shift 2 ;;
+        --be-image) export FEPG_BE_IMAGE="$2"; shift 2 ;;
+        *) echo "unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
+
+test -d "$STARROCKS_OUTPUT/fe/lib" || { echo "STARROCKS_OUTPUT=$STARROCKS_OUTPUT has no fe/lib; build first" >&2; exit 1; }
+echo "output=$STARROCKS_OUTPUT observer_main_class=$FEPG_OBSERVER_MAIN_CLASS fe=$FEPG_FE_IMAGE be=$FEPG_BE_IMAGE"
+
+cd "$FEPG_CLUSTER_DIR"
+DC=(docker compose -f docker-compose.yml)
+
+wait_for() { # wait_for <description> <timeout-seconds> <command...>
+    local what=$1 timeout=$2; shift 2
+    local end=$((SECONDS + timeout))
+    until "$@" >/dev/null 2>&1; do
+        if [ $SECONDS -ge $end ]; then echo "timeout waiting for $what" >&2; return 1; fi
+        sleep 3
+    done
+    echo "ready: $what"
+}
+
+alive_count() { # alive_count <SHOW statement> -> number of rows whose Alive column is true
+    fepg_sql -e "$1" | awk -F'\t' 'NR==1{for(i=1;i<=NF;i++) if($i=="Alive") c=i; next} c && tolower($c)=="true"{n++} END{print n+0}'
+}
+
+"${DC[@]}" up -d postgres fe-leader
+wait_for "leader FE healthy" 300 bash -c "[ \"\$(docker inspect -f '{{.State.Health.Status}}' fepg-ws5-fe-leader)\" = healthy ]"
+
+# Register nodes first (the way the operator does), then start them.
+fepg_sql -e "ALTER SYSTEM ADD FOLLOWER \"$FEPG_IP_FOLLOWER:9010\""
+fepg_sql -e "ALTER SYSTEM ADD OBSERVER \"$FEPG_IP_OBSERVER:9010\""
+fepg_sql -e "ALTER SYSTEM ADD BACKEND \"$FEPG_IP_BE:9050\""
+"${DC[@]}" up -d fe-follower fe-observer be
+
+wait_for "3 frontends alive" 300 bash -c "[ \"\$($(declare -f fepg_sql alive_count); alive_count 'SHOW FRONTENDS')\" = 3 ]"
+wait_for "backend alive" 300 bash -c "[ \"\$($(declare -f fepg_sql alive_count); alive_count 'SHOW BACKENDS')\" = 1 ]"
+wait_for "postgres healthy" 60 bash -c "[ \"\$(docker inspect -f '{{.State.Health.Status}}' fepg-ws5-postgres)\" = healthy ]"
+# The cluster is ready when the observer answers on its own MySQL port too.
+wait_for "observer MySQL port" 120 docker exec fepg-ws5-fe-observer mysql -h127.0.0.1 -P9030 -uroot -e 'select 1'
+
+cat <<MSG
+
+fepg-ws5 cluster is up.
+  leader   mysql 127.0.0.1:$FEPG_PORT_LEADER_MYSQL   http $FEPG_PORT_LEADER_HTTP
+  follower mysql 127.0.0.1:$FEPG_PORT_FOLLOWER_MYSQL   http $FEPG_PORT_FOLLOWER_HTTP
+  observer mysql 127.0.0.1:$FEPG_PORT_OBSERVER_MYSQL   http $FEPG_PORT_OBSERVER_HTTP   pg 127.0.0.1:$FEPG_PORT_OBSERVER_PG (needs --pg)
+  be       http  127.0.0.1:$FEPG_PORT_BE_HTTP
+  postgres 127.0.0.1:$FEPG_PORT_POSTGRES (user postgres, password $FEPG_PG_PASSWORD)
+MSG
