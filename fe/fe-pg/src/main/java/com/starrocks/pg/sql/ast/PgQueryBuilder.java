@@ -87,8 +87,13 @@ final class PgQueryBuilder {
 
     QueryStatement query(PgQuery.SelectStmt select) {
         QueryRelation relation = relation(select);
+        nullsAsText(relation);
+        return new QueryStatement(relation);
+    }
+
+    /** PG 10 and later: an output column of unknown type (a bare NULL) is text. */
+    private static void nullsAsText(QueryRelation relation) {
         if (relation instanceof SelectRelation sel) {
-            // PG 10 and later: an output column of unknown type (a bare NULL) is text
             for (SelectListItem item : sel.getSelectList().getItems()) {
                 if (item.getExpr() instanceof com.starrocks.sql.ast.expression.NullLiteral) {
                     item.setExpr(new com.starrocks.sql.ast.expression.CastExpr(
@@ -96,7 +101,6 @@ final class PgQueryBuilder {
                 }
             }
         }
-        return new QueryStatement(relation);
     }
 
     /** A full query relation: WITH, body, ORDER BY, LIMIT. */
@@ -640,6 +644,7 @@ final class PgQueryBuilder {
             throw PgParsingException.unsupported("this subquery");
         }
         QueryRelation rel = relation(r.getSubquery().getSelectStmt());
+        nullsAsText(rel);
         SubqueryRelation sub = new SubqueryRelation(new QueryStatement(rel));
         if (r.hasAlias() && !r.getAlias().getAliasname().isEmpty()) {
             sub.setAlias(new TableName(null, r.getAlias().getAliasname()));

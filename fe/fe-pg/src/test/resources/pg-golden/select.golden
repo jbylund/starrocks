@@ -245,3 +245,7 @@ select pol.polname, case when pol.polroles = '{0}' then null else array(select r
 FROM ((VALUES('root', TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, -1, '********', NULL, TRUE, NULL, 10))) `pg_roles`), array_map(__pg_k -> array_contains(`pol`.`polroles`, `__pg_k`), (SELECT array_agg(`oid` ORDER BY `rolname` ASC NULLS LAST)
 FROM ((VALUES('root', TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, -1, '********', NULL, TRUE, NULL, 10))) `pg_roles`)))) END AS `array`
 FROM ((VALUES)) `pol`
+----
+select tmp.a from (select null as a, 1 as b) tmp
+>>> SELECT `tmp`.`a`
+FROM (SELECT CAST(NULL AS VARCHAR(1048576)) AS `a`, 1 AS `b`) `tmp`
