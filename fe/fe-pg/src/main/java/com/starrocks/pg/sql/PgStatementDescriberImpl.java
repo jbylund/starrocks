@@ -14,6 +14,7 @@
 
 package com.starrocks.pg.sql;
 
+import com.starrocks.catalog.Column;
 import com.starrocks.pg.api.PgColumn;
 import com.starrocks.pg.api.PgDescription;
 import com.starrocks.pg.api.PgSession;
@@ -26,9 +27,11 @@ import com.starrocks.pg.sql.ast.PgParsingException;
 import com.starrocks.pg.sql.ast.PgStatementBuilders;
 import com.starrocks.pg.sql.parse.PgParser;
 import com.starrocks.sql.analyzer.SemanticException;
+import com.starrocks.sql.ast.InsertStmt;
 import com.starrocks.sql.ast.QueryRelation;
 import com.starrocks.sql.ast.QueryStatement;
 import com.starrocks.sql.ast.StatementBase;
+import com.starrocks.sql.ast.ValuesRelation;
 import com.starrocks.sql.ast.expression.CastExpr;
 import com.starrocks.sql.ast.expression.Expr;
 import com.starrocks.sql.ast.expression.Parameter;
@@ -62,7 +65,8 @@ public final class PgStatementDescriberImpl implements PgStatementDescriber {
         }
         StatementBase stmt = built.statement();
         boolean query = stmt instanceof QueryStatement;
-        if (query && session.context() != null) {
+        boolean insert = stmt instanceof InsertStmt;
+        if ((query || insert) && session.context() != null) {
             try {
                 CompatAnalyzer.analyze(stmt, session.context());
             } catch (SemanticException e) {
@@ -70,7 +74,7 @@ public final class PgStatementDescriberImpl implements PgStatementDescriber {
             }
         }
         int count = Math.max(built.maxParam(), declaredTypes == null ? 0 : declaredTypes.length);
-        List<PgType> parameterTypes = parameterTypes(built, count, declaredTypes);
+        List<PgType> parameterTypes = parameterTypes(built, count, declaredTypes, insertTargets(stmt));
         List<PgColumn> columns = null;
         if (query && ((QueryStatement) stmt).getQueryRelation().getScope() != null) {
             columns = columns(((QueryStatement) stmt).getQueryRelation());
@@ -78,8 +82,9 @@ public final class PgStatementDescriberImpl implements PgStatementDescriber {
         return new PgDescription(parameterTypes, columns);
     }
 
-    private static List<PgType> parameterTypes(PgStatementBuilders.Built built, int count, int[] declared) {
-        Map<Integer, Type> inferred = new HashMap<>();
+    private static List<PgType> parameterTypes(PgStatementBuilders.Built built, int count, int[] declared,
+                                               Map<Integer, Type> targets) {
+        Map<Integer, Type> inferred = new HashMap<>(targets);
         for (Expr parent : built.parameterParents()) {
             Type other = null;
             for (Expr child : parent.getChildren()) {
@@ -114,6 +119,32 @@ public final class PgStatementDescriberImpl implements PgStatementDescriber {
             types.add(type);
         }
         return types;
+    }
+
+    /** For {@code INSERT ... VALUES ($1, $2)}: the type of the target column of each parameter. */
+    private static Map<Integer, Type> insertTargets(StatementBase stmt) {
+        Map<Integer, Type> result = new HashMap<>();
+        if (!(stmt instanceof InsertStmt insert) || insert.getTargetTable() == null
+                || !(insert.getQueryStatement().getQueryRelation() instanceof ValuesRelation values)) {
+            return result;
+        }
+        List<Column> columns = new ArrayList<>();
+        if (insert.getTargetColumnNames() != null) {
+            for (String name : insert.getTargetColumnNames()) {
+                Column column = insert.getTargetTable().getColumn(name);
+                columns.add(column);
+            }
+        } else {
+            columns.addAll(insert.getTargetTable().getBaseSchema());
+        }
+        for (List<Expr> row : values.getRows()) {
+            for (int j = 0; j < row.size() && j < columns.size(); j++) {
+                if (unwrap(row.get(j)) instanceof Parameter p && columns.get(j) != null) {
+                    result.putIfAbsent(p.getSlotId(), columns.get(j).getType());
+                }
+            }
+        }
+        return result;
     }
 
     private static Expr unwrap(Expr e) {

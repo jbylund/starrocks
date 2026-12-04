@@ -73,6 +73,13 @@ final class PgStatementClassifier {
                 return local(discardTag(node.getDiscardStmt().getTarget()));
             case DEALLOCATE_STMT:
                 return local(node.getDeallocateStmt().getIsall() ? DEALLOCATE_ALL : PgCommandTag.DEALLOCATE);
+            case DECLARE_CURSOR_STMT:
+                return local(PgCommandTag.of("DECLARE CURSOR"));
+            case FETCH_STMT:
+                return local(node.getFetchStmt().getIsmove() ? PgCommandTag.of("MOVE", PgCommandTag.CountStyle.ROWS)
+                        : PgCommandTag.of("FETCH", PgCommandTag.CountStyle.ROWS));
+            case CLOSE_PORTAL_STMT:
+                return local(PgCommandTag.of("CLOSE CURSOR"));
             case LISTEN_STMT:
             case UNLISTEN_STMT:
             case NOTIFY_STMT:
@@ -95,11 +102,11 @@ final class PgStatementClassifier {
             case TRANS_STMT_ROLLBACK:
                 return local(PgCommandTag.ROLLBACK);
             case TRANS_STMT_SAVEPOINT:
-                throw unsupported("SAVEPOINT");
+                return local(PgCommandTag.of("SAVEPOINT"));
             case TRANS_STMT_RELEASE:
-                throw unsupported("RELEASE SAVEPOINT");
+                return local(PgCommandTag.of("RELEASE"));
             case TRANS_STMT_ROLLBACK_TO:
-                throw unsupported("ROLLBACK TO SAVEPOINT");
+                return local(PgCommandTag.ROLLBACK);
             default:
                 throw unsupported("two-phase commit");
         }

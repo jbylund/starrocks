@@ -14,7 +14,10 @@
 
 package com.starrocks.pg.sql;
 
+import com.starrocks.pg.sql.ast.PgParsingException;
 import com.starrocks.qe.SessionVariable;
+import com.starrocks.sql.ast.CreateDbStmt;
+import com.starrocks.sql.ast.DropDbStmt;
 import com.starrocks.sql.ast.QueryStatement;
 import com.starrocks.sql.ast.StatementBase;
 import com.starrocks.sql.parser.SqlDialectParser;
@@ -56,5 +59,21 @@ public class PgDialectParserTest {
     public void testStarRocksSessionIsUnaffected() {
         SessionVariable sv = new SessionVariable();
         Assertions.assertInstanceOf(QueryStatement.class, SqlParser.parse("select 1", sv).get(0));
+    }
+
+    @Test
+    public void testSchemaIsADatabase() {
+        SessionVariable sv = new SessionVariable();
+        sv.setSqlDialect("postgres");
+        CreateDbStmt create = (CreateDbStmt) SqlParser.parse("create schema if not exists s1", sv).get(0);
+        Assertions.assertEquals("s1", create.getFullDbName());
+        Assertions.assertTrue(create.isSetIfNotExists());
+        DropDbStmt drop = (DropDbStmt) SqlParser.parse("drop schema if exists s1 cascade", sv).get(0);
+        Assertions.assertEquals("s1", drop.getDbName());
+        Assertions.assertTrue(drop.isSetIfExists());
+        for (String sql : new String[] {"create schema s authorization joe", "create schema s create table t (a int)"}) {
+            PgParsingException e = Assertions.assertThrows(PgParsingException.class, () -> SqlParser.parse(sql, sv));
+            Assertions.assertEquals("0A000", e.sqlState());
+        }
     }
 }

@@ -50,6 +50,8 @@ final class PgFunctions {
             Map.entry("btrim", "trim"),
             Map.entry("random", "rand"),
             Map.entry("pg_sleep", "sleep"),
+            Map.entry("json_build_object", "json_object"),
+            Map.entry("jsonb_build_object", "json_object"),
             Map.entry("ceiling", "ceil"),
             Map.entry("power", "pow"),
             Map.entry("array_cat", "array_concat"),
@@ -158,6 +160,10 @@ final class PgFunctions {
             return resolved.get();
         }
         return PgExprBuilder.sugar(new FunctionCallExpr(name, args));
+    }
+
+    static boolean isAggregateName(String name) {
+        return name != null && AGGREGATES.contains(name.toLowerCase(Locale.ROOT));
     }
 
     private static Expr intDivide(List<Expr> args) {

@@ -179,6 +179,10 @@ final class PgQueryBuilder {
             }
             distinct = true;
         }
+        QueryRelation setReturning = bareTableFunction(s);
+        if (setReturning != null) {
+            return setReturning;
+        }
         List<Equality> savedEqualities = equalities;
         int savedCount = fromTableCount;
         equalities = s.hasWhereClause() ? collectEqualities(s.getWhereClause()) : List.of();
@@ -197,10 +201,34 @@ final class PgQueryBuilder {
         Expr where = s.hasWhereClause() ? st.exprs.build(s.getWhereClause()) : null;
         GroupByClause groupBy = groupBy(s);
         Expr having = s.hasHavingClause() ? st.exprs.build(s.getHavingClause()) : null;
-        return new SelectRelation(new SelectList(items, distinct), from, where, groupBy, having);
+        return new PgSubqueryRewriter(st).rewrite(new SelectRelation(new SelectList(items, distinct), from, where, groupBy,
+                having));
     }
 
     // ------------------------------------------------------------------------------------------------ select list
+
+    /** {@code SELECT pg_partition_ancestors('1')}: one set-returning catalog function and no FROM is a FROM item. */
+    private QueryRelation bareTableFunction(PgQuery.SelectStmt s) {
+        if (s.getFromClauseCount() != 0 || s.getTargetListCount() != 1 || s.hasWhereClause()
+                || s.getTargetList(0).getResTarget().getVal().getNodeCase() != PgQuery.Node.NodeCase.FUNC_CALL
+                || PgServices.catalog().isEmpty()) {
+            return null;
+        }
+        PgQuery.FuncCall call = s.getTargetList(0).getResTarget().getVal().getFuncCall();
+        String name = PgFunctions.lastName(call);
+        Optional<Relation> provided = PgServices.catalog().get().resolveTableFunction(name,
+                st.exprs.buildAll(call.getArgsList()), st.session);
+        if (provided.isEmpty()) {
+            return null;
+        }
+        Relation relation = provided.get();
+        if (relation instanceof QueryRelation qr) {
+            relation = new SubqueryRelation(new QueryStatement(qr));
+        }
+        relation.setAlias(new TableName(null, name));
+        return new SelectRelation(new SelectList(new ArrayList<>(List.of(new SelectListItem((TableName) null))), false),
+                relation, null, null, null);
+    }
 
     private SelectListItem selectItem(PgQuery.ResTarget t) {
         PgQuery.Node val = t.getVal();
@@ -542,15 +570,48 @@ final class PgQueryBuilder {
     }
 
     private Relation rangeFunction(PgQuery.RangeFunction r) {
-        if (r.getOrdinality()) {
-            throw PgParsingException.unsupported("WITH ORDINALITY");
-        }
         if (r.getIsRowsfrom() || r.getFunctionsCount() != 1) {
             throw PgParsingException.unsupported("ROWS FROM");
         }
         PgQuery.Node call = r.getFunctions(0).getList().getItems(0);
         if (call.getNodeCase() != PgQuery.Node.NodeCase.FUNC_CALL) {
             throw PgParsingException.unsupported("this function in FROM");
+        }
+        String functionName = PgFunctions.lastName(call.getFuncCall());
+        List<String> aliasColumns = r.hasAlias() && r.getAlias().getColnamesCount() > 0
+                ? PgExprBuilder.names(r.getAlias().getColnamesList()) : null;
+        String aliasName = r.hasAlias() && !r.getAlias().getAliasname().isEmpty() ? r.getAlias().getAliasname()
+                : functionName;
+        if (functionName.equals("_pg_expandarray") || r.getOrdinality()) {
+            // an array with the position of each element: unnest(arr, array_generate(1, array_length(arr)))
+            if (!functionName.equals("_pg_expandarray") && !functionName.equals("unnest")
+                    || call.getFuncCall().getArgsCount() != 1) {
+                throw PgParsingException.unsupported("WITH ORDINALITY on " + functionName + "()");
+            }
+            Expr array = st.exprs.build(call.getFuncCall().getArgs(0));
+            TableFunctionRelation positioned = new TableFunctionRelation(new FunctionCallExpr("unnest", List.of(array,
+                    new FunctionCallExpr("array_generate", List.of(new IntLiteral(1),
+                            new FunctionCallExpr("array_length", List.of(array.clone())))))));
+            positioned.setAlias(new TableName(null, aliasName));
+            positioned.setColumnOutputNames(aliasColumns != null ? aliasColumns
+                    : functionName.equals("_pg_expandarray") ? List.of("x", "n") : List.of("unnest", "ordinality"));
+            return positioned;
+        }
+        List<Expr> arguments = st.exprs.buildAll(call.getFuncCall().getArgsList());
+        Optional<PgCatalogProvider> provider = PgServices.catalog();
+        if (provider.isPresent()) {
+            Optional<Relation> provided = provider.get().resolveTableFunction(functionName, arguments, st.session);
+            if (provided.isPresent()) {
+                Relation relation = provided.get();
+                if (relation instanceof QueryRelation qr) {
+                    relation = new SubqueryRelation(new QueryStatement(qr));
+                }
+                relation.setAlias(new TableName(null, aliasName));
+                if (aliasColumns != null) {
+                    relation.setColumnOutputNames(aliasColumns);
+                }
+                return relation;
+            }
         }
         Expr fn = st.exprs.build(call);
         if (!(fn instanceof FunctionCallExpr)) {
@@ -561,6 +622,9 @@ final class PgQueryBuilder {
             rel.setAlias(new TableName(null, r.getAlias().getAliasname()));
             if (r.getAlias().getColnamesCount() > 0) {
                 rel.setColumnOutputNames(PgExprBuilder.names(r.getAlias().getColnamesList()));
+            } else if (functionName.equals("unnest") || functionName.equals("generate_series")) {
+                // a function returning a scalar: its alias names the column too, as in PG
+                rel.setColumnOutputNames(List.of(r.getAlias().getAliasname()));
             }
         } else {
             rel.setAlias(new TableName(null, PgFunctions.lastName(call.getFuncCall())));
@@ -597,6 +661,10 @@ final class PgQueryBuilder {
                 Relation r = resolved.get();
                 if (r instanceof QueryRelation qr) {
                     r = new SubqueryRelation(new QueryStatement(qr));
+                }
+                if (alias == null) {
+                    st.catalogAliases.put((schema.isEmpty() ? PG_CATALOG : schema).toLowerCase(Locale.ROOT) + "."
+                            + name.toLowerCase(Locale.ROOT), name);
                 }
                 r.setAlias(new TableName(null, alias == null ? name : alias));
                 if (aliasColumns != null) {

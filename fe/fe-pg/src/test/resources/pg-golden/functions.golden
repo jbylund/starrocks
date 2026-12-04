@@ -34,8 +34,8 @@ select bool_and(a), bool_or(a), every(a), count(*), avg(a), min(a), max(a), stdd
 FROM `t`
 ----
 select array_agg(a), array_length(a, 1), unnest(a), cardinality(a) from t
->>> SELECT array_agg(`a`) AS `array_agg`, array_length(`a`) AS `array_length`, unnest(`a`) AS `unnest`, array_length(`a`) AS `cardinality`
-FROM `t`
+>>> SELECT array_agg(`a`) AS `array_agg`, array_length(`a`) AS `array_length`, `__pg_f1`.`unnest` AS `unnest`, array_length(`a`) AS `cardinality`
+FROM `t` CROSS JOIN LATERAL unnest(`a`) __pg_f1(`unnest`)
 ----
 select current_schema(), current_database(), version(), pg_backend_pid()
 >>> SELECT '' AS `current_schema`, 'default_catalog' AS `current_database`, 'PostgreSQL 14.0 on StarRocks UNKNOWN' AS `version`, 0 AS `pg_backend_pid`
@@ -48,4 +48,5 @@ select my_unknown_function(a) from t
 FROM `t`
 ----
 select generate_series(1, 3), random(), setseed(1)
->>> SELECT generate_series(1, 3) AS `generate_series`, rand() AS `random`, setseed(1) AS `setseed`
+>>> SELECT `__pg_f1`.`generate_series` AS `generate_series`, rand() AS `random`, setseed(1) AS `setseed`
+FROM null CROSS JOIN LATERAL generate_series(1,3) __pg_f1(`generate_series`)

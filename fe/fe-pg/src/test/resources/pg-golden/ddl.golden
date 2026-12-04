@@ -52,7 +52,7 @@ drop table a, b
 >>> ERROR 0A000 DROP of several objects in one statement is not supported
 ----
 drop schema s
->>> ERROR 0A000 DROP SCHEMA is not supported
+>>> DropDbStmt
 ----
 alter table t add column c int
 >>> ERROR 0A000 ALTER TABLE is not supported
@@ -80,3 +80,24 @@ select 1 from where
 ----
 show tables
 >>> SELECT current_setting('tables') AS `tables`
+----
+create schema s1
+>>> CreateDbStmt
+----
+create schema if not exists s1
+>>> CreateDbStmt
+----
+drop schema s1
+>>> DropDbStmt
+----
+drop schema if exists s1 cascade
+>>> DropDbStmt
+----
+drop schema s1, s2
+>>> ERROR 0A000 DROP SCHEMA of several schemas in one statement is not supported
+----
+create schema s1 authorization joe
+>>> ERROR 0A000 CREATE SCHEMA ... AUTHORIZATION is not supported
+----
+create schema s1 create table t (a int)
+>>> ERROR 0A000 schema elements inside CREATE SCHEMA is not supported

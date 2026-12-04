@@ -82,9 +82,30 @@ public class PgStatementSplitterTest {
     }
 
     @Test
+    public void testSavepointsAndCursorsAreLocal() throws Exception {
+        List<String[]> cases = List.of(
+                new String[] {"savepoint a", "SAVEPOINT"},
+                new String[] {"release a", "RELEASE"},
+                new String[] {"release savepoint a", "RELEASE"},
+                new String[] {"rollback to a", "ROLLBACK"},
+                new String[] {"rollback to savepoint a", "ROLLBACK"},
+                new String[] {"declare c cursor for select 1", "DECLARE CURSOR"},
+                new String[] {"fetch 2 from c", "FETCH"},
+                new String[] {"fetch all in c", "FETCH"},
+                new String[] {"move forward 2 in c", "MOVE"},
+                new String[] {"close c", "CLOSE CURSOR"},
+                new String[] {"close all", "CLOSE CURSOR"});
+        for (String[] c : cases) {
+            List<PgStatement> s = split(c[0]);
+            Assertions.assertEquals(1, s.size(), c[0]);
+            Assertions.assertEquals(Kind.LOCAL, s.get(0).kind(), c[0]);
+            Assertions.assertEquals(c[1], s.get(0).tag().name(), c[0]);
+        }
+    }
+
+    @Test
     public void testNotSupportedStatements() {
-        for (String sql : new String[] {"savepoint a", "listen c", "notify c", "copy t from stdin", "unlisten c",
-                "rollback to savepoint a", "release a"}) {
+        for (String sql : new String[] {"listen c", "notify c", "copy t from stdin", "unlisten c"}) {
             PgSqlException e = Assertions.assertThrows(PgSqlException.class, () -> split(sql), sql);
             Assertions.assertEquals("0A000", e.sqlState(), sql);
         }
