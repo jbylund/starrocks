@@ -3,6 +3,8 @@
 #   up.sh [--output DIR] [--pg] [--fe-image IMG] [--be-image IMG]
 #   --output DIR   build output holding fe/ (default: $STARROCKS_OUTPUT or <repo>/output)
 #   --pg           start the observer with com.starrocks.pg.StarRocksFE (needs WS1 in the build)
+#   --local-be [DIR]  run the BE from a local build (default <output>/be) instead of the release image;
+#                  use it when the FE is built from main and the release BE is too old for it
 set -euo pipefail
 ARGS=()
 while [ $# -gt 0 ]; do   # --instance must be seen before env.sh is sourced
@@ -17,6 +19,9 @@ while [ $# -gt 0 ]; do
         --pg) export FEPG_OBSERVER_MAIN_CLASS=com.starrocks.pg.StarRocksFE; shift ;;
         --fe-image) export FEPG_FE_IMAGE="$2"; shift 2 ;;
         --be-image) export FEPG_BE_IMAGE="$2"; shift 2 ;;
+        --local-be)
+            if [ $# -gt 1 ] && [ "${2#--}" = "$2" ]; then FEPG_BE_OUTPUT="$(CDPATH= cd "$2" && pwd)"; shift; fi
+            FEPG_LOCAL_BE=1; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -26,6 +31,12 @@ echo "output=$STARROCKS_OUTPUT observer_main_class=$FEPG_OBSERVER_MAIN_CLASS fe=
 
 cd "$FEPG_CLUSTER_DIR"
 DC=(docker compose -f docker-compose.yml)
+if [ "${FEPG_LOCAL_BE:-0}" = 1 ]; then
+    export FEPG_BE_OUTPUT="${FEPG_BE_OUTPUT:-$STARROCKS_OUTPUT/be}"
+    test -x "$FEPG_BE_OUTPUT/lib/starrocks_be" || { echo "no lib/starrocks_be under $FEPG_BE_OUTPUT; build the BE first" >&2; exit 1; }
+    DC+=(-f docker-compose.localbe.yml)
+    echo "local BE: $FEPG_BE_OUTPUT"
+fi
 
 wait_for() { # wait_for <description> <timeout-seconds> <command...>
     local what=$1 timeout=$2; shift 2

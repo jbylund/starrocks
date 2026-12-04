@@ -495,4 +495,107 @@ public class PgProtocolHandlerTest {
     private static void translatorReset(HandlerFixture f) {
         f.translator.reset();
     }
+
+    // ---- savepoints and cursors ----------------------------------------------------------------------------
+
+    @Test
+    public void savepointsAreNoOpsWithANotice() throws Exception {
+        for (String sql : new String[] {"SAVEPOINT x", "RELEASE SAVEPOINT x", "RELEASE x", "ROLLBACK TO SAVEPOINT x",
+                "ROLLBACK TO x"}) {
+            List<Wire.Msg> m = f.send(Wire.query(sql));
+            Assertions.assertEquals("NCZ", types(m), sql);
+        }
+        Assertions.assertTrue(f.executed.isEmpty());
+    }
+
+    @Test
+    public void cursorDeclareFetchMoveClose() throws Exception {
+        f.script = sql -> f.rows("a", "b", "c", "d", "e");
+        List<Wire.Msg> m = f.send(Wire.query("BEGIN; DECLARE c1 CURSOR WITHOUT HOLD FOR select c from t"));
+        Assertions.assertEquals("NCCZ", types(m));
+        Assertions.assertEquals("DECLARE CURSOR", m.get(2).cstr(0));
+        Assertions.assertEquals(List.of("select c from t"), f.executed);
+
+        m = f.send(Wire.query("FETCH 2 FROM c1"));
+        Assertions.assertEquals("TDDCZ", types(m));
+        Assertions.assertEquals("a", m.get(1).dataRowText(0));
+        Assertions.assertEquals("b", m.get(2).dataRowText(0));
+        Assertions.assertEquals("FETCH 2", m.get(3).cstr(0));
+
+        m = f.send(Wire.query("MOVE FORWARD 1 IN c1"));
+        Assertions.assertEquals("CZ", types(m));
+        Assertions.assertEquals("MOVE 1", m.get(0).cstr(0));
+
+        m = f.send(Wire.query("FETCH NEXT c1"));
+        Assertions.assertEquals("TDCZ", types(m));
+        Assertions.assertEquals("d", m.get(1).dataRowText(0));
+        Assertions.assertEquals("FETCH 1", m.get(2).cstr(0));
+
+        m = f.send(Wire.query("fetch forward all from c1"));
+        Assertions.assertEquals("TDCZ", types(m));
+        Assertions.assertEquals("FETCH 1", m.get(2).cstr(0));
+        m = f.send(Wire.query("FETCH ALL c1"));
+        Assertions.assertEquals("TCZ", types(m), "an exhausted cursor still describes its columns");
+        Assertions.assertEquals("FETCH 0", m.get(1).cstr(0));
+
+        m = f.send(Wire.query("CLOSE c1"));
+        Assertions.assertEquals("CLOSE CURSOR", m.get(0).cstr(0));
+        Assertions.assertEquals("34000", f.send(Wire.query("FETCH 1 FROM c1")).get(0).field('C'));
+        Assertions.assertEquals("34000", f.send(Wire.query("CLOSE c1")).get(0).field('C'));
+        Assertions.assertEquals(1, f.executed.size(), "the query ran once");
+    }
+
+    @Test
+    public void cursorsCloseAtCommitUnlessWithHold() throws Exception {
+        f.script = sql -> f.rows("a", "b");
+        f.send(Wire.query("BEGIN; DECLARE c1 CURSOR FOR select 1; DECLARE c2 CURSOR WITH HOLD FOR select 2"));
+        f.send(Wire.query("SAVEPOINT s; ROLLBACK TO s"));
+        Assertions.assertEquals("TDCZ", types(f.send(Wire.query("FETCH 1 FROM c1"))), "ROLLBACK TO keeps cursors");
+        f.send(Wire.query("COMMIT"));
+        Assertions.assertEquals("34000", f.send(Wire.query("FETCH 1 FROM c1")).get(0).field('C'));
+        Assertions.assertEquals("TDCZ", types(f.send(Wire.query("FETCH 1 FROM c2"))));
+        f.send(Wire.query("DISCARD ALL"));
+        Assertions.assertEquals("34000", f.send(Wire.query("FETCH 1 FROM c2")).get(0).field('C'));
+        f.send(Wire.query("DECLARE c3 CURSOR FOR select 3"));
+        Assertions.assertEquals("CLOSE CURSOR ALL", f.send(Wire.query("CLOSE ALL")).get(0).cstr(0));
+        Assertions.assertEquals("34000", f.send(Wire.query("FETCH 1 FROM c3")).get(0).field('C'));
+    }
+
+    @Test
+    public void cursorErrors() throws Exception {
+        f.script = sql -> f.rows("a");
+        f.send(Wire.query("DECLARE c1 CURSOR FOR select 1"));
+        Assertions.assertEquals("42P03", f.send(Wire.query("DECLARE c1 CURSOR FOR select 1")).get(0).field('C'));
+        Assertions.assertEquals("0A000", f.send(Wire.query("DECLARE c9 BINARY CURSOR FOR select 1")).get(0).field('C'));
+        for (String sql : new String[] {"FETCH BACKWARD 1 FROM c1", "FETCH PRIOR FROM c1", "FETCH LAST FROM c1",
+                "FETCH ABSOLUTE 1 FROM c1", "FETCH -1 FROM c1", "MOVE FIRST IN c1"}) {
+            Assertions.assertEquals("0A000", f.send(Wire.query(sql)).get(0).field('C'), sql);
+        }
+        Assertions.assertEquals("42601", f.send(Wire.query("DECLARE c2 CURSOR")).get(0).field('C'));
+        // a failing inner query: the error comes from the processor and no cursor is made
+        f.script = sql -> List.of(f.mysql.err("Unknown table 'x'"));
+        Assertions.assertEquals("42P01", f.send(Wire.query("DECLARE c3 CURSOR FOR select * from x")).get(0).field('C'));
+        Assertions.assertEquals("34000", f.send(Wire.query("FETCH 1 FROM c3")).get(0).field('C'));
+    }
+
+    @Test
+    public void cursorOverTheBufferLimitFailsWith54000() throws Exception {
+        f = new HandlerFixture(PgConfig.of(Map.of(PgConfig.PG_PORTAL_BUFFER_BYTES, "40")));
+        f.script = sql -> f.rows("0123456789", "0123456789", "0123456789", "0123456789");
+        List<Wire.Msg> m = f.send(Wire.query("DECLARE c1 CURSOR FOR select c from t"));
+        Assertions.assertEquals("EZ", types(m));
+        Assertions.assertEquals("54000", m.get(0).field('C'));
+    }
+
+    @Test
+    public void cursorsOverTheExtendedProtocolDescribeFromTheCursor() throws Exception {
+        f.script = sql -> f.rows("a", "b", "c");
+        f.send(Wire.parse("d", "DECLARE c1 CURSOR FOR select c from t"), Wire.bind("", "d", new String[0]),
+                Wire.execute("", 0), Wire.sync());
+        List<Wire.Msg> m = f.send(Wire.parse("f", "FETCH FORWARD 2 FROM c1"), Wire.describe('S', "f"),
+                Wire.bind("", "f", new String[0]), Wire.describe('P', ""), Wire.execute("", 0), Wire.sync());
+        Assertions.assertEquals("1tT2TDDCZ", types(m));
+        Assertions.assertEquals("a", m.get(5).dataRowText(0));
+        Assertions.assertEquals("FETCH 2", m.get(7).cstr(0));
+    }
 }

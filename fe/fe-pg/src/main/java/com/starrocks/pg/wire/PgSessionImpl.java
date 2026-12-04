@@ -77,6 +77,30 @@ public final class PgSessionImpl implements PgSession {
         }
     }
 
+    /** A cursor made by DECLARE: a named, buffered result. */
+    public static final class Cursor {
+        final String name;
+        final boolean hold;
+        final ResultTranslator.PortalBuffer buffer;
+
+        Cursor(String name, boolean hold, ResultTranslator.PortalBuffer buffer) {
+            this.name = name;
+            this.hold = hold;
+            this.buffer = buffer;
+        }
+    }
+
+    private final Map<String, Cursor> cursors = new HashMap<>();
+
+    Map<String, Cursor> cursors() {
+        return cursors;
+    }
+
+    /** COMMIT and ROLLBACK close the cursors that were not declared WITH HOLD. */
+    void closeTransactionCursors() {
+        cursors.values().removeIf(c -> !c.hold);
+    }
+
     private final ConnectContext context;
     private final Map<String, String> settingValues = new ConcurrentHashMap<>();
     private final Map<String, Prepared> prepared = new HashMap<>();
@@ -149,6 +173,7 @@ public final class PgSessionImpl implements PgSession {
     void discardAll() {
         prepared.clear();
         portals.clear();
+        cursors.clear();
     }
 
     static String key(String name) {

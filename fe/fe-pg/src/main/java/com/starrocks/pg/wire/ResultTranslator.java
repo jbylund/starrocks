@@ -58,6 +58,8 @@ public final class ResultTranslator {
         private long totalRows;
         private long count;
         private boolean hadResultSet;
+        /** The RowDescription message, kept when the statement ran with {@code sendRowDescription}. */
+        private byte[] header;
 
         public PortalBuffer(long limitBytes) {
             this.limitBytes = limitBytes;
@@ -98,6 +100,11 @@ public final class ResultTranslator {
         /** The count the statement reported when it finished: affected rows, or the number of rows buffered. */
         public long count() {
             return count;
+        }
+
+        /** The captured RowDescription message, or null. */
+        public byte[] header() {
+            return header;
         }
 
         /** Whether the statement returned a result set, as opposed to an OK packet. */
@@ -456,12 +463,17 @@ public final class ResultTranslator {
             cols[i] = new Col(m.name, pc, fmt);
         }
         if (exec.sendRowDescription) {
-            out.begin('T').int2(cols.length);
+            PgOutput o = exec.capture != null ? scratch : out;
+            o.begin('T').int2(cols.length);
             for (Col c : cols) {
-                out.cstring(c.name).int4(c.column.tableOid()).int2(c.column.attnum()).int4(c.column.type().oid())
+                o.cstring(c.name).int4(c.column.tableOid()).int2(c.column.attnum()).int4(c.column.type().oid())
                         .int2(c.column.type().len()).int4(c.column.typmod()).int2(c.format);
             }
-            out.end();
+            o.end();
+            if (exec.capture != null) {
+                exec.capture.header = scratch.peek();
+                scratch.discard();
+            }
         }
         state = State.ROWS;
     }

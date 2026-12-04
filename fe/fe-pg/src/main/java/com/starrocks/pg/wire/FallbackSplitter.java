@@ -39,7 +39,7 @@ public final class FallbackSplitter implements PgStatementSplitter {
     private static final Set<String> MODIFIERS = Set.of("OR", "REPLACE", "TEMP", "TEMPORARY", "UNIQUE", "EXTERNAL",
             "IF", "NOT", "EXISTS", "UNLOGGED", "RECURSIVE", "ROLE", "DYNAMIC");
     private static final Set<String> LOCAL_ONE = Set.of("SET", "RESET", "BEGIN", "COMMIT", "END", "ROLLBACK", "ABORT",
-            "SAVEPOINT", "RELEASE", "DISCARD", "DEALLOCATE");
+            "SAVEPOINT", "RELEASE", "DISCARD", "DEALLOCATE", "DECLARE", "FETCH", "MOVE", "CLOSE");
 
     private final Predicate<String> knownSetting;
 
@@ -112,6 +112,10 @@ public final class FallbackSplitter implements PgStatementSplitter {
                 return w.size() > 1 && (w.get(1).equals("ALL")
                         || w.size() > 2 && w.get(1).equals("PREPARE") && w.get(2).equals("ALL"))
                         ? PgCommandTag.of("DEALLOCATE ALL") : PgCommandTag.DEALLOCATE;
+            case "DECLARE":
+                return PgCommandTag.of("DECLARE CURSOR");
+            case "CLOSE":
+                return PgCommandTag.of("CLOSE CURSOR");
             default:
                 return PgCommandTag.of(first);
         }

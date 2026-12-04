@@ -12,6 +12,7 @@ Statements flagged expect_error must fail on both sides with the same error clas
 Exit code 0 when no non-expected differences exist.
 """
 import argparse
+import re
 import json
 import pathlib
 import sys
@@ -54,6 +55,10 @@ def run_pg(conn, sql, protocol):
         raise
 
 
+IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+KEYWORDS = {"TRUE", "FALSE", "NULL"}  # literals, not names: MySQL echoes them, PG labels them ?column?
+
+
 def compare(q, left, right):
     """Return (ok, message)."""
     if q.expect_error:
@@ -65,7 +70,10 @@ def compare(q, left, right):
     if left[0] == "error" or right[0] == "error":
         return False, f"mysql={left[0]}:{left[2] if left[0] == 'error' else ''} pg={right[0]}:{right[2] if right[0] == 'error' else ''}"
     ok, msg = normalize.rows_equal(left[1], right[1], q.ordered)
-    if ok and [c.lower() for c in left[2]] != [c.lower() for c in right[2]]:
+    # Compare labels only where MySQL's label is a plain name (a column or an alias). For an unaliased expression
+    # MySQL echoes its text, while PG labels it ?column? or by function name, and fe-pg follows PG.
+    named = [(a.lower(), b.lower()) for a, b in zip(left[2], right[2]) if IDENT.match(a) and a.upper() not in KEYWORDS]
+    if ok and (len(left[2]) != len(right[2]) or any(a != b for a, b in named)):
         return False, f"column names differ: {left[2]} vs {right[2]}"
     return ok, msg
 

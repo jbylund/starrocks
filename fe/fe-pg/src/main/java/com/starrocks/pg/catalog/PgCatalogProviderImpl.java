@@ -96,6 +96,11 @@ public final class PgCatalogProviderImpl implements PgCatalogProvider {
         return PgFunctions.resolve(name, args, session);
     }
 
+    @Override
+    public Optional<Relation> resolveTableFunction(String name, List<Expr> args, PgSession session) {
+        return PgTableFunctions.resolve(name, args, session);
+    }
+
     /** The relation definition for a name, or null when WS4 does not own it. */
     static RelSpec findSpec(QualifiedName name) {
         List<String> parts = new ArrayList<>();
