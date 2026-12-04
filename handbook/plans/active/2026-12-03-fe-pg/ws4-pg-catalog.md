@@ -180,3 +180,19 @@ One registry backs `SET`, `RESET`, `SHOW`, `SHOW ALL`, `current_setting`, `pg_se
 - `name`, `oid`, `char` (and `bpchar`, `varchar`) catalog columns are reported as text or int4/int8: the harness treats 19/18/1042/1043 as text and 26/24/2205/2206 as int4/int8.
 - `rolvaliduntil` is `timestamp`, not `timestamptz`.
 - `relacl`, `reloptions` are text arrays and `proargtypes` is an int array, not `aclitem[]` and `oidvector`.
+
+## Fix round 2 (first run on the matching BE)
+
+Cluster: `FEPG_INSTANCE=ws4 up.sh --pg --local-be`, output built from this branch. The local BE needed a harness fix: `be_entrypoint.sh` linked `bin/` and `lib/` read-only, so `start_be.sh` could not write `be.pid` or `lib/udf-runtime`. They are now a copied `bin/` and a real `lib/` of links.
+
+- Nullability error (pgjdbc-023, pgjdbc-031): confirmed as BE version skew. Both statements run and return the right rows on the matching BE; no FE change.
+- `current_schema()`, `current_schemas()`, `pg_table_is_visible()`, `pg_type_is_visible()` and `regclass` output now use the search path when the session has no current database (the state of a fresh PG connection): the schemas of `"$user", public, ...` that exist and are visible. Before, `\dt` listed nothing. `reset search_path` re-applies the default path, so it also gives a session without a database `public` as its current database.
+- New: `pg_table_size`, `pg_relation_size`, `pg_total_relation_size` (OLAP data size), `pg_indexes_size` (0), `pg_size_pretty`, `json_build_object` and `jsonb_build_object` (to `json_object`), `json_build_array` and `jsonb_build_array` (to `json_array`). `\dt+` works.
+- Corpus replay with `seed_starrocks.sql` (CREATE SCHEMA and the unqualified `public` database had to be created by hand, see below): 190 of 414 statements pass.
+
+Failures that are not WS4's, by owner:
+
+- WS3 dialect: three-part column references `pg_catalog.pg_class.oid` (115 statements, nearly all of SQLAlchemy); `CREATE SCHEMA`; `ARRAY(subquery)` (11); correlated subqueries with a non-equality or outer-only predicate (psql `\d`: `AND a.atthasdef`, `a.attcollation <> t.typcollation`); set-returning functions in expressions (`unnest`, `generate_subscripts`, `_pg_expandarray`); `WITH ORDINALITY`; lateral join (`\dx`); `LIKE ... ESCAPE`; `RETURNING`; temporary tables; cursors (`DECLARE`, `FETCH`, `CLOSE`); `COPY`; `SAVEPOINT`; multi-unit intervals; column labels of unaliased `CASE` and casts (`reloftype`, `oid`); NULL literals typed as boolean instead of text in `UNION`; `resolveTableFunction` is not called by the analyzer yet (`pg_get_keywords`, `pg_partition_ancestors` fail with "Unknown table function"; they pass in unit tests).
+- WS2 wire: arrays are sent as `text` in the StarRocks format `["a","b"]`, not as `{a,b}` with the array type OID; the simple protocol reports JSON as `text`; `SHOW transaction isolation level` labels its column with the typed name instead of `transaction_isolation` (`LocalStatements.canonicalName` compares only the exact name); a fresh session has no current database, so unqualified names fail with "No database selected" (suggestion: call `PgServices.settings().reset(session, "search_path")` once after login).
+- Known and accepted: `rolvaliduntil` is `timestamp` (1114), not `timestamptz`; `relacl`, `reloptions`, `proargtypes` arrays arrive as text.
+- Not done: `\dd` needs the system column `tableoid` on catalog relations.

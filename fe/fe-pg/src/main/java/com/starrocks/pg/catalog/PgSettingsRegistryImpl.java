@@ -49,6 +49,7 @@ public final class PgSettingsRegistryImpl implements PgSettingsRegistry {
     private static final String TIME_ZONE = "timezone";
     private static final String STATEMENT_TIMEOUT = "statement_timeout";
     private static final String SEARCH_PATH = "search_path";
+    private static final String DEFAULT_SEARCH_PATH = "\"$user\", public";
     /** query_timeout when statement_timeout is reset or set to 0 (no limit in PG; StarRocks needs a positive value). */
     static final int DEFAULT_QUERY_TIMEOUT_S = 300;
 
@@ -109,7 +110,7 @@ public final class PgSettingsRegistryImpl implements PgSettingsRegistry {
         def("default_transaction_isolation", s -> "read committed", "Sets the transaction isolation level of each "
                 + "new transaction.", "Client Connection Defaults / Statement Behavior", "enum", "user", false,
                 v -> v.trim().toLowerCase(Locale.ROOT));
-        def(SEARCH_PATH, s -> "\"$user\", public", "Sets the schema search order for names that are not "
+        def(SEARCH_PATH, s -> DEFAULT_SEARCH_PATH, "Sets the schema search order for names that are not "
                 + "schema-qualified.", "Client Connection Defaults / Statement Behavior", "string", "user", false,
                 v -> v);
         def(STATEMENT_TIMEOUT, s -> "0", "Sets the maximum allowed duration of any statement.",
@@ -446,6 +447,10 @@ public final class PgSettingsRegistryImpl implements PgSettingsRegistry {
                         store.remove(ORIGINAL_PREFIX + "query_timeout"));
             }
             store.remove(key);
+            if (key.equals(SEARCH_PATH)) {
+                // back to the default "$user", public; this also gives a session without a database one
+                applySearchPath(session, DEFAULT_SEARCH_PATH);
+            }
         } catch (UnsupportedOperationException e) {
             throw new PgSqlException("25006", "cannot reset parameter \"" + key + "\" on a read-only session");
         }
