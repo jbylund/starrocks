@@ -248,6 +248,15 @@ public final class PgStartup {
                 splitter, settings, describer, style, metrics);
         listener.setHandler(handler);
 
+        if (startupSearchPath(params) == null) {
+            // the default search path ("$user", public) picks the first existing schema as the current database;
+            // an explicit search_path in the startup packet is applied afterwards and wins
+            try {
+                settings.reset(session, "search_path");
+            } catch (PgSqlException e) {
+                LOG.info("PG default search_path was not applied for user {}: {}", user, e.getMessage());
+            }
+        }
         try {
             applyStartupSettings(settings, session, params);
         } catch (PgSqlException e) {

@@ -80,7 +80,8 @@ public final class FallbackSplitter implements PgStatementSplitter {
         if (arg.isEmpty()) {
             return false;
         }
-        if (arg.equalsIgnoreCase("all") || arg.equalsIgnoreCase("time zone")) {
+        if (arg.equalsIgnoreCase("all") || arg.replaceAll("\\s+", " ").equalsIgnoreCase("time zone")
+                || arg.replaceAll("\\s+", " ").equalsIgnoreCase("transaction isolation level")) {
             return true;
         }
         if (!arg.matches("[A-Za-z_][A-Za-z0-9_.]*")) {

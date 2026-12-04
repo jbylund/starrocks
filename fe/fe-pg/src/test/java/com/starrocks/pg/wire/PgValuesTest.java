@@ -147,4 +147,31 @@ public class PgValuesTest {
             Assertions.assertEquals(c[1], hex.toString(), c[0]);
         }
     }
+
+    @Test
+    public void arrayTextFollowsArrayOut() {
+        Assertions.assertEquals("{a,b}", PgValues.arrayText("[\"a\",\"b\"]", 25));
+        Assertions.assertEquals("{1,2,3}", PgValues.arrayText("[1,2,3]", 23));
+        Assertions.assertEquals("{1,NULL}", PgValues.arrayText("[1,NULL]", 23));
+        Assertions.assertEquals("{}", PgValues.arrayText("[]", 23));
+        Assertions.assertEquals("{{1,2},{3,4}}", PgValues.arrayText("[[1,2],[3,4]]", 23));
+        Assertions.assertEquals("{{a,NULL},{}}", PgValues.arrayText("[[\"a\",NULL],[]]", 25));
+        // quoting: empty, the string NULL, separators, braces, quotes, backslashes and whitespace
+        Assertions.assertEquals("{\"\",\"NULL\",\"a b\",\"x,y\",\"q\\\"r\",\"b\\\\s\",\"{}\",\"t\tab\"}",
+                PgValues.arrayText("[\"\",\"NULL\",\"a b\",\"x,y\",\"q\\\"r\",\"b\\\\s\",\"{}\",\"t\\tab\"]", 25));
+        Assertions.assertEquals("{\"2020-01-01 10:00:00\"}", PgValues.arrayText("[2020-01-01 10:00:00]", 1114));
+        Assertions.assertEquals("{t,f,NULL}", PgValues.arrayText("[1,0,NULL]", 16));
+        // not an array, or malformed: unchanged
+        Assertions.assertEquals("plain", PgValues.arrayText("plain", 25));
+        Assertions.assertEquals("[1,2", PgValues.arrayText("[1,2", 23));
+        Assertions.assertEquals("[\"a\" \"b\"]", PgValues.arrayText("[\"a\" \"b\"]", 25));
+    }
+
+    @Test
+    public void arrayTypesRouteThroughToPgText() {
+        byte[] src = "[\"x\",\"y z\"]".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] out = PgValues.toPgText(1009, src, 0, src.length);
+        Assertions.assertEquals("{x,\"y z\"}", new String(out, java.nio.charset.StandardCharsets.UTF_8));
+        Assertions.assertFalse(PgValues.supportsBinaryResult(1009));
+    }
 }
