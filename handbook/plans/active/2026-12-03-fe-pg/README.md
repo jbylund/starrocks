@@ -187,7 +187,7 @@ The work splits into five workstreams, each with its own design doc that opens w
 | WS4 | [pg_catalog and client introspection](ws4-pg-catalog.md) | `pg_catalog` relations, PG `information_schema`, OIDs, session functions, PG `SET`/`SHOW` settings, startup-query corpus | WS1; resolution hooks from WS3; `PgSession` from WS2 | recording the client corpus against a stock Postgres | M |
 | WS5 | [Compatibility testing and upstream CI](ws5-testing-upstream-ci.md) | client test matrix, MySQL-vs-PG differential tests, nightly upstream merge, perf comparison | WS1; consumes everything | the compose cluster and client harnesses, against stock StarRocks and Postgres | M |
 
-Follow-up rounds: [read-query parity in the corpus replay](round-read-parity.md) (WS3 and WS4).
+Follow-up rounds: [read-query parity in the corpus replay](round-read-parity.md) (WS3 and WS4), [PostgreSQL JSON functions](round-json-functions.md) (WS3 and WS2).
 
 **Testing before WS2 lands.** `sql_dialect` accepts any value, so once WS1's registry is in, any MySQL client can run `SET sql_dialect = 'postgres'` and send PG SQL through the MySQL port. WS3 and WS4 use this to test end to end without the PG wire protocol.
 
