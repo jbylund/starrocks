@@ -103,8 +103,12 @@ public final class PgSettingsRegistryImpl implements PgSettingsRegistry {
                 "Client Connection Defaults / Locale and Formatting", "string", "user", false,
                 PgSettingsRegistryImpl::validTimeZone);
         ro("integer_datetimes", s -> "on", "Shows whether datetimes are integer based.", "Preset Options", "bool");
-        ro("standard_conforming_strings", s -> "on", "Causes '...' strings to treat backslashes literally.",
-                "Version and Platform Compatibility / Previous PostgreSQL Versions", "bool");
+        def("standard_conforming_strings", s -> "on", "Causes '...' strings to treat backslashes literally.",
+                "Version and Platform Compatibility / Previous PostgreSQL Versions", "bool", "user", false,
+                v -> "on".equals(bool("standard_conforming_strings").apply(v)) ? "on" : null);
+        def("default_transaction_isolation", s -> "read committed", "Sets the transaction isolation level of each "
+                + "new transaction.", "Client Connection Defaults / Statement Behavior", "enum", "user", false,
+                v -> v.trim().toLowerCase(Locale.ROOT));
         def(SEARCH_PATH, s -> "\"$user\", public", "Sets the schema search order for names that are not "
                 + "schema-qualified.", "Client Connection Defaults / Statement Behavior", "string", "user", false,
                 v -> v);
@@ -274,11 +278,26 @@ public final class PgSettingsRegistryImpl implements PgSettingsRegistry {
     public PgSettingsRegistryImpl() {
     }
 
+    /** Lower-cases, collapses white space and maps PG's multi-word names ({@code SHOW TIME ZONE}) to the setting. */
+    static String canonical(String name) {
+        String k = name.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        switch (k) {
+            case "transaction isolation level":
+                return "transaction_isolation";
+            case "time zone":
+                return TIME_ZONE;
+            case "session authorization":
+                return "session_authorization";
+            default:
+                return k;
+        }
+    }
+
     // ---- PgSettingsRegistry ------------------------------------------------------------------------------------------
 
     @Override
     public Optional<String> get(PgSession session, String name) {
-        String key = name.toLowerCase(Locale.ROOT);
+        String key = canonical(name);
         Def def = DEFS.get(key);
         if (def == null) {
             return Optional.ofNullable(session.settingValues().get(key));
@@ -296,7 +315,7 @@ public final class PgSettingsRegistryImpl implements PgSettingsRegistry {
 
     @Override
     public void set(PgSession session, String name, String value) throws PgSqlException {
-        String key = name.toLowerCase(Locale.ROOT);
+        String key = canonical(name);
         if (value == null || value.equalsIgnoreCase("default")) {
             reset(session, name);
             return;
@@ -405,7 +424,7 @@ public final class PgSettingsRegistryImpl implements PgSettingsRegistry {
             }
             return;
         }
-        String key = name.toLowerCase(Locale.ROOT);
+        String key = canonical(name);
         if (!DEFS.containsKey(key) && key.indexOf('.') < 0) {
             throw new PgSqlException("42704", "unrecognized configuration parameter \"" + name + "\"");
         }

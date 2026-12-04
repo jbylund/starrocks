@@ -49,6 +49,27 @@ public class PgSettingsRegistryTest extends PgCatalogTestBase {
     }
 
     @Test
+    public void testMultiWordAliasesAndConnectTimeSettings() throws PgSqlException {
+        TestSession s = rootSession();
+        Assertions.assertEquals("read committed", registry.get(s, "transaction isolation level").get());
+        Assertions.assertEquals("read committed", registry.get(s, "  Transaction   Isolation  Level ").get());
+        Assertions.assertEquals(s.context().getSessionVariable().getTimeZone(), registry.get(s, "time zone").get());
+        Assertions.assertEquals("root", registry.get(s, "session authorization").get());
+        registry.set(s, "time zone", "UTC");
+        Assertions.assertEquals("UTC", s.context().getSessionVariable().getTimeZone());
+        // settings that drivers set on connect
+        registry.set(s, "extra_float_digits", "3");
+        registry.set(s, "DateStyle", "ISO");
+        registry.set(s, "client_min_messages", "warning");
+        registry.set(s, "default_transaction_read_only", "off");
+        registry.set(s, "standard_conforming_strings", "on");
+        registry.set(s, "application_name", "PostgreSQL JDBC Driver");
+        registry.set(s, "client_encoding", "UTF8");
+        Assertions.assertEquals("warning", registry.get(s, "client_min_messages").get());
+        Assertions.assertEquals("PostgreSQL JDBC Driver", registry.get(s, "application_name").get());
+    }
+
+    @Test
     public void testSetStoresAndResets() throws Exception {
         TestSession s = rootSession();
         registry.set(s, "application_name", "psql");
@@ -74,7 +95,7 @@ public class PgSettingsRegistryTest extends PgCatalogTestBase {
                 () -> registry.reset(s, "no_such_setting"))));
         Assertions.assertEquals("55P02", state(Assertions.assertThrows(PgSqlException.class,
                 () -> registry.set(s, "server_version", "15"))));
-        Assertions.assertEquals("55P02", state(Assertions.assertThrows(PgSqlException.class,
+        Assertions.assertEquals("22023", state(Assertions.assertThrows(PgSqlException.class,
                 () -> registry.set(s, "standard_conforming_strings", "off"))));
         Assertions.assertEquals("55P02", state(Assertions.assertThrows(PgSqlException.class,
                 () -> registry.set(s, "max_identifier_length", "10"))));
