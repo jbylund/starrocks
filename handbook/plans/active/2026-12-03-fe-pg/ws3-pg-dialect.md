@@ -14,7 +14,7 @@ Make `sql_dialect = postgres` parse PostgreSQL SQL into StarRocks AST that the s
 
 **Done when** each of these passes on the `fe-pg` branch, checked by a test, not by hand:
 
-- [ ] A written parser decision is in this doc's Decision Log, backed by the spike results on a query corpus: coverage, parse speed and packaging cost for each option.
+- [x] A written parser decision is in this doc's Decision Log, backed by the spike results on a query corpus: coverage, parse speed and packaging cost for each option. See [the spike](ws3-parser-spike.md).
 - [ ] Golden-file tests pass for each area in [Testing](#testing): PG input, expected StarRocks SQL, or the expected SQLSTATE for rejected input.
 - [ ] The splitter has unit tests for multi-statement text, quoted semicolons, dollar quoting, comments, and the command tag and `Kind` of each statement.
 - [ ] The view round-trip test and the leader-parse test pass for every view-defining and forwarded statement in the golden files.
@@ -43,7 +43,7 @@ The first WS3 deliverable is a spike that compares three candidates on the same 
 | Error positions | PG-identical | Good | Good |
 | Main cost | JNI packaging, crash isolation | Grammar size and maintenance | Gaps in PG syntax; a second AST to map |
 
-The current lean is libpg_query, because exact PG syntax removes a whole class of client bugs. The spike settles it, with ANTLR as the pure-Java fallback.
+**Decided (2026-12-03): libpg_query through JNI.** The spike parsed 533 client and BI statements with libpg_query and with the ANTLR grammar alike, but the ANTLR grammar rejected 8 of 63 valid expression forms, needs an ANTLR runtime newer than the FE's 4.9.3, and gives non-PG error text. Results, packaging and risks are in [ws3-parser-spike.md](ws3-parser-spike.md). ANTLR was not adopted as a fallback; if a native crash class appears, the fallback is a worker process.
 
 ## Translation pipeline
 
@@ -106,7 +106,7 @@ The function map lives in one table-driven class, like the Trino transformer. En
 | `LIMIT ALL` | no limit | drop the limit |
 | Division by zero | error `22012` | not fixable without BE changes; documented |
 
-The integer-division rewrite needs operand types while the AST is being built. Options: a lightweight type pass over literals and resolved columns in fe-pg, or a post-analysis rewrite through `CompatAnalyzer`. The spike picks one.
+The integer-division rewrite needs operand types. **Decided: a post-analysis rewrite through `CompatAnalyzer`.** For a statement that contains `/`, the builder emits `DIVIDE`, the stock analyzer types it, and the locations of `DIVIDE` nodes with two integer operands are rebuilt as `DIV`, repeated until stable (at most four rounds). A type pass in fe-pg would have to duplicate name resolution and function return types. See [the spike](ws3-parser-spike.md#integer-division).
 
 ## Parameters
 
@@ -139,7 +139,7 @@ Some statements never reach `ConnectProcessor`. `split()` marks them `LOCAL`, an
 
 ## Tasks
 
-- [ ] Parser spike and a written decision
+- [x] Parser spike and a written decision ([ws3-parser-spike.md](ws3-parser-spike.md))
 - [ ] AST builder for `SELECT`: joins, subqueries, CTEs, window functions, `GROUP BY`, `ORDER BY`, `LIMIT`/`OFFSET`
 - [ ] Splitter, classification, command tags and the per-thread parse cache
 - [ ] Name resolution with `PgCatalogProvider` hooks, including catalog pushdown hints
@@ -166,3 +166,5 @@ Some statements never reach `ConnectProcessor`. `split()` marks them `LOCAL`, an
 
 - 2026-12-03: The parser is registered as `sql_dialect = postgres` and called by the stock `ConnectProcessor`; a separate splitter classifies statements for WS2, and `LOCAL` statements bypass `ConnectProcessor`.
 - 2026-12-03: Forwarded statements are parsed again on the leader from PG text, so v1 name resolution uses only the current database and `pg_catalog`.
+- 2026-12-03: The parser is libpg_query `18.1.0` through a small JNI wrapper, not the ANTLR PG grammar and not Calcite Babel. On 533 statements (psql, pgJDBC, SQLAlchemy and psycopg traffic, TPC-H, PG-specific constructs) libpg_query and ANTLR both parsed everything, but ANTLR rejected 8 of 63 valid expression forms, needs ANTLR 4.10+ while the FE ships 4.9.3, and its errors differ from PG's. Warm parse time is 34 us median and 307 us p99 for libpg_query with decoding, and 21 us and 829 us for two-stage ANTLR, so speed does not decide it. No new Maven dependency; three native libraries of about 2 MB each, built in a glibc 2.17 image, ship in the fe-pg jar. Details and risks in [ws3-parser-spike.md](ws3-parser-spike.md).
+- 2026-12-03: Integer division is rewritten after analysis, not typed at build time. The builder emits `DIVIDE`, `CompatAnalyzer` analyzes a copy, and every `DIVIDE` with two integer operands is rebuilt as `DIV` at its source location, repeated until stable. This avoids a second name-resolution and function-typing implementation in fe-pg and keeps stored view definitions correct. See [ws3-parser-spike.md](ws3-parser-spike.md#integer-division).
