@@ -45,6 +45,11 @@ under the License.
             <artifactId>fe-core</artifactId>
         </dependency>
         <dependency>
+            <groupId>com.starrocks</groupId>
+            <artifactId>fe-pg</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
             <scope>test</scope>
