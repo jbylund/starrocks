@@ -49,3 +49,12 @@ def test_cancel(conn):
     with pytest.raises(psycopg.errors.QueryCanceled):
         conn.execute("SELECT pg_sleep(30)")
     assert time.time() - start < 15
+
+
+@pytest.mark.m2
+def test_json_array_elements_parse(conn):
+    """array_agg of JSON values arrives as PG array text with unquoted JSON elements (wire regression)."""
+    row = conn.execute(
+        "SELECT array_agg(json_object('t', n)) FROM (SELECT 'open' AS n UNION ALL SELECT 'it''s') s").fetchone()
+    assert sorted(x["t"] for x in row[0]) == ["it's", "open"]
+    assert conn.execute("SELECT json_object('k', 1)").fetchone()[0] == {"k": 1}

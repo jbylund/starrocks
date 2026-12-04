@@ -64,6 +64,7 @@ public final class PgValues {
             case 17:    // bytea
             case 705:   // unknown
             case 1700:  // numeric
+            case 3802:  // jsonb: a version byte, then the text
                 return true;
             default:
                 return false;
@@ -137,6 +138,12 @@ public final class PgValues {
                             .array();
                 case 1700:
                     return encodeNumeric(text);
+                case 3802: {
+                    byte[] jb = new byte[len + 1];
+                    jb[0] = 1;
+                    System.arraycopy(src, off, jb, 1, len);
+                    return jb;
+                }
                 default:
                     // text, varchar, bpchar, name, json, bytea, unknown: the binary form is the raw bytes
                     byte[] out = new byte[len];
@@ -189,6 +196,9 @@ public final class PgValues {
                 writeArray(t, pos, out, elementOid);
             } else if (c == '"') {
                 writeElement(out, readQuoted(t, pos), false);
+            } else if (c == '\'') {
+                // an ARRAY<JSON> element: StarRocks prints the JSON text in single quotes, escaping \ and '
+                writeElement(out, readSingleQuoted(t, pos), false);
             } else {
                 int start = pos[0];
                 while (t.charAt(pos[0]) != ',' && t.charAt(pos[0]) != ']') {
@@ -252,6 +262,22 @@ public final class PgValues {
             } else {
                 sb.append(c);
             }
+        }
+    }
+
+    /** Reads a single-quoted string starting at the opening quote; a backslash escapes the next character. */
+    private static String readSingleQuoted(String t, int[] pos) {
+        StringBuilder sb = new StringBuilder();
+        pos[0]++;
+        while (true) {
+            char c = t.charAt(pos[0]++);
+            if (c == '\'') {
+                return sb.toString();
+            }
+            if (c == '\\') {
+                c = t.charAt(pos[0]++);
+            }
+            sb.append(c);
         }
     }
 
