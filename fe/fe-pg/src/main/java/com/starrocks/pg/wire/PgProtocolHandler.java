@@ -64,6 +64,7 @@ public final class PgProtocolHandler {
     private final PgLiteralFormatter.Style style;
     private final PgMetrics metrics;
     private final LocalStatements local;
+    private final CursorStatements cursors;
 
     /** After an error in the extended protocol, everything up to the next Sync is ignored. */
     private boolean ignoreTillSync;
@@ -84,6 +85,7 @@ public final class PgProtocolHandler {
         this.style = style;
         this.metrics = metrics;
         this.local = new LocalStatements(settings, session);
+        this.cursors = new CursorStatements(session, out, translator, runner, config);
         session.useSettings(settings);
     }
 
@@ -196,7 +198,14 @@ public final class PgProtocolHandler {
     }
 
     /** Runs a LOCAL statement and writes its reply. Returns false when it failed. */
-    private boolean runLocal(PgStatement stmt) throws IOException {
+    private boolean runLocal(PgStatement stmt) throws Exception {
+        return runLocal(stmt, false);
+    }
+
+    private boolean runLocal(PgStatement stmt, boolean extended) throws Exception {
+        if (CursorStatements.handles(stmt.text())) {
+            return cursors.run(stmt.text(), extended);
+        }
         Map<String, String> before = settings.reportable(session);
         LocalStatements.Result r;
         try {
@@ -211,7 +220,12 @@ public final class PgProtocolHandler {
             if (t.equals("BEGIN") || t.equals("START TRANSACTION")) {
                 inTxBlock = true;
             } else if (t.equals("COMMIT") || t.equals("ROLLBACK")) {
-                inTxBlock = false;
+                List<String> words = PgSqlScanner.leadingWords(stmt.text(), 2);
+                boolean toSavepoint = words.size() > 1 && words.get(0).equals("ROLLBACK") && words.get(1).equals("TO");
+                if (!toSavepoint) {
+                    inTxBlock = false;
+                    session.closeTransactionCursors();
+                }
             }
         }
         // ParameterStatus goes out when the setting changes, so before the command completes
@@ -426,6 +440,12 @@ public final class PgProtocolHandler {
                     failExtended(PgError.error("26000", "prepared statement \"" + name + "\" does not exist"));
                     return;
                 }
+                byte[] header = fetchHeader(p);
+                if (header != null) {
+                    out.begin('t').int2(0).end();
+                    out.bytes(header);
+                    return;
+                }
                 PgDescription d = descriptionOf(p);
                 out.begin('t').int2(d.parameterTypes().size());
                 for (PgType t : d.parameterTypes()) {
@@ -439,6 +459,11 @@ public final class PgProtocolHandler {
                     failExtended(PgError.error("34000", "portal \"" + name + "\" does not exist"));
                     return;
                 }
+                byte[] header = fetchHeader(portal.prepared);
+                if (header != null) {
+                    out.bytes(header);
+                    return;
+                }
                 PgDescription d = descriptionOf(portal.prepared);
                 checkBinaryResults(portal.prepared, portal.resultFormats);
                 writeRowDescription(d.columns(), portal.resultFormats);
@@ -448,6 +473,14 @@ public final class PgProtocolHandler {
         } catch (PgSqlException e) {
             failExtended(PgError.of(e));
         }
+    }
+
+    /** For a FETCH statement: the RowDescription of its cursor, else null. */
+    private byte[] fetchHeader(PgSessionImpl.Prepared p) {
+        if (p.statement == null || p.statement.kind() != Kind.LOCAL || !CursorStatements.isFetch(p.statement.text())) {
+            return null;
+        }
+        return cursors.headerOf(p.statement.text());
     }
 
     private void writeRowDescription(List<PgColumn> columns, short[] formats) {
@@ -479,7 +512,7 @@ public final class PgProtocolHandler {
             return;
         }
         if (stmt.kind() == Kind.LOCAL) {
-            if (!runLocal(stmt)) {
+            if (!runLocal(stmt, true)) {
                 ignoreTillSync = true;
             }
             return;
