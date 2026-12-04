@@ -1,0 +1,89 @@
+// Copyright 2021-present StarRocks, Inc. All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package com.starrocks.pg.sql.build;
+
+import com.starrocks.pg.api.PgSession;
+import com.starrocks.pg.compat.CompatAnalyzer;
+import com.starrocks.pg.sql.proto.PgQuery;
+import com.starrocks.qe.ConnectContext;
+import com.starrocks.sql.ast.StatementBase;
+import com.starrocks.sql.ast.expression.ArithmeticExpr;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Builds a PG statement as a StarRocks AST, with PG's integer division.
+ *
+ * <p>PG's {@code int / int} is integer division and StarRocks' {@code /} is not, and only types tell them apart.
+ * So the statement is built, an analyzed copy shows which {@code /} have two integer operands, and the statement is
+ * built again with those as {@code DIV}. This repeats because {@code (a / b) / c} only shows its second division
+ * once the first is integer. The builder is deterministic, so the n-th division of one build is the n-th of the next.
+ * When there is no session to analyze in, or analysis fails, the divisions stay as they are.
+ */
+public final class PgStatementBuilders {
+    private static final int MAX_ROUNDS = 6;
+
+    private PgStatementBuilders() {
+    }
+
+    /**
+     * @param node        the parsed statement
+     * @param text        the statement text
+     * @param session     the session view
+     * @param sqlMode     the {@code sql_mode} of the session
+     */
+    public static StatementBase build(PgQuery.Node node, String text, PgSession session, long sqlMode) {
+        Set<Integer> intDivide = new HashSet<>();
+        PgBuildState state = new PgBuildState(session, sqlMode, intDivide);
+        StatementBase statement = state.statements.build(node, text);
+        ConnectContext ctx = session.context();
+        if (!state.hasDivision() || ctx == null || !(statement instanceof com.starrocks.sql.ast.QueryStatement
+                || statement instanceof com.starrocks.sql.ast.InsertStmt)) {
+            return statement;
+        }
+        for (int round = 0; round < MAX_ROUNDS; round++) {
+            PgBuildState probe = new PgBuildState(session, sqlMode, new HashSet<>(intDivide));
+            StatementBase copy = probe.statements.build(node, text);
+            try {
+                CompatAnalyzer.analyze(copy, ctx);
+            } catch (RuntimeException e) {
+                break;
+            }
+            boolean changed = false;
+            List<ArithmeticExpr> divisions = probe.divisions;
+            for (int i = 0; i < divisions.size(); i++) {
+                ArithmeticExpr d = divisions.get(i);
+                if (!intDivide.contains(i) && d.getChildren().size() == 2
+                        && isInteger(d.getChild(0)) && isInteger(d.getChild(1))) {
+                    intDivide.add(i);
+                    changed = true;
+                }
+            }
+            if (!changed) {
+                break;
+            }
+        }
+        if (intDivide.isEmpty()) {
+            return statement;
+        }
+        return new PgBuildState(session, sqlMode, intDivide).statements.build(node, text);
+    }
+
+    private static boolean isInteger(com.starrocks.sql.ast.expression.Expr e) {
+        return e.getType() != null && e.getType().isIntegerType();
+    }
+}
