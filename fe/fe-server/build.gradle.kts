@@ -19,6 +19,7 @@ plugins {
 
 dependencies {
     implementation(project(":fe-core"))
+    implementation(project(":fe-pg"))
 
     implementation("com.google.guava:guava")
     implementation("commons-cli:commons-cli")
