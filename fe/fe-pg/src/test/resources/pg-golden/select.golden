@@ -251,16 +251,11 @@ select tmp.a from (select null as a, 1 as b) tmp
 FROM (SELECT CAST(NULL AS VARCHAR(1048576)) AS `a`, 1 AS `b`) `tmp`
 ----
 select c.relname, array_to_string(c.reloptions || array(select 'toast.' || x from pg_catalog.unnest(tc.reloptions) x), ', ') from pg_catalog.pg_class c left join pg_catalog.pg_class tc on c.reltoastrelid = tc.oid
->>> SELECT `c`.`relname`, array_join(if(`c`.`reloptions` IS NULL, (SELECT array_agg(concat('toast.', `x`)) AS `?column?`
-FROM TABLE(unnest(`tc`.`reloptions`)) x(`x`)), if(((SELECT array_agg(concat('toast.', `x`)) AS `?column?`
-FROM TABLE(unnest(`tc`.`reloptions`)) x(`x`))) IS NULL, `c`.`reloptions`, array_concat(`c`.`reloptions`, (SELECT array_agg(concat('toast.', `x`)) AS `?column?`
-FROM TABLE(unnest(`tc`.`reloptions`)) x(`x`))))), ', ') AS `array_to_string`
+>>> SELECT `c`.`relname`, array_join(if(`c`.`reloptions` IS NULL, array_map(x -> concat('toast.', `x`), `tc`.`reloptions`), if((array_map(x -> concat('toast.', `x`), `tc`.`reloptions`)) IS NULL, `c`.`reloptions`, array_concat(`c`.`reloptions`, array_map(x -> concat('toast.', `x`), `tc`.`reloptions`)))), ', ') AS `array_to_string`
 FROM ((VALUES)) `c` LEFT OUTER JOIN ((VALUES)) `tc` ON `c`.`reltoastrelid` = `tc`.`oid`
 ----
 select array(select x * 2 from unnest(a.arr) x where x > 1) from a
->>> SELECT (SELECT array_agg(`x` * 2) AS `?column?`
-FROM TABLE(unnest(`a`.`arr`)) x(`x`)
-WHERE `x` > 1) AS `array`
+>>> SELECT array_map(x -> `x` * 2, array_filter(`a`.`arr`, array_map(x -> `x` > 1, `a`.`arr`))) AS `array`
 FROM `a`
 ----
 select t.tgname, (select u.tgrelid from pg_catalog.pg_trigger u, pg_catalog.pg_partition_ancestors(t.tgrelid) with ordinality as a(relid, depth) where u.tgrelid = a.relid order by a.depth limit 1) from pg_catalog.pg_trigger t
