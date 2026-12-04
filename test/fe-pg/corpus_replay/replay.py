@@ -85,6 +85,7 @@ def compare_columns(expected, got):
 
 
 def main():
+    config.apply_instance_arg()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--corpus-dir", default=str(DEFAULT_DIR))
     ap.add_argument("--target", choices=["fepg", "postgres"], default="fepg")
@@ -100,6 +101,9 @@ def main():
         print(f"no *.jsonl files in {a.corpus_dir}", file=sys.stderr)
         return 2
     ep = config.reference_pg() if a.target == "postgres" else config.fepg()
+    seed_file = a.load_seed or (str(pathlib.Path(a.corpus_dir) / "seed.sql") if a.target == "postgres" else None)
+    if seed_file and pathlib.Path(seed_file).exists():
+        a.load_seed = seed_file
     if a.load_seed:
         sconn = config.connect_pg(ep)
         sconn.execute(pathlib.Path(a.load_seed).read_text())

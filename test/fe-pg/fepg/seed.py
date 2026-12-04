@@ -123,6 +123,7 @@ if __name__ == "__main__":
     from . import config
     ap = argparse.ArgumentParser(description="Load the fe-pg seed data")
     ap.add_argument("target", choices=["starrocks", "postgres", "both"], default="both", nargs="?")
+    config.apply_instance_arg()
     a = ap.parse_args()
     if a.target in ("starrocks", "both"):
         load_starrocks(config.connect_mysql(config.mysql_loader()))

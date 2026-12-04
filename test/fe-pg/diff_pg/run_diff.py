@@ -66,6 +66,7 @@ def compare(q, ref, sr):
 
 
 def main():
+    config.apply_instance_arg()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--queries", default=str(pathlib.Path(__file__).with_name("queries_pg.sql")))
     ap.add_argument("--sr-via", choices=["pg", "mysql-dialect"], default="pg")

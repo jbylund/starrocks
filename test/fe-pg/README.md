@@ -7,7 +7,7 @@ Everything here is new and self-contained: no existing test file is edited. The 
 
 | Path | What |
 | --- | --- |
-| `cluster/` | Compose cluster `fepg-ws5`: leader FE, follower FE, PG-serving observer FE, one BE, `postgres:14`. `up.sh`, `down.sh`. |
+| `cluster/` | Compose cluster `fepg-<instance>` (default `ws5`): leader FE, follower FE, PG-serving observer FE, one BE, `postgres:14`. `up.sh`, `down.sh`. |
 | `clients/` | Per-client smoke tests: psql, pgJDBC, psycopg 3, psycopg2, SQLAlchemy. `run_smoke.sh`. |
 | `diff_mysql/` | MySQL-port differential runner and its query list (`queries.sql`, 59 statements). |
 | `diff_pg/` | Postgres differential runner and its query list (`queries_pg.sql`, 54 statements). |
@@ -39,7 +39,8 @@ into `~/.cache/fepg`.
 # Every FE runs the SAME build output; only the observer is started with the PG main class.
 test/fe-pg/cluster/up.sh --output /path/to/output            # observer on the stock main class
 test/fe-pg/cluster/up.sh --output /path/to/output --pg       # observer on com.starrocks.pg.StarRocksFE (needs WS1)
-test/fe-pg/cluster/down.sh                                   # removes containers, network, volumes
+test/fe-pg/cluster/up.sh --instance ws3 --output /path/to/output   # a second, independent cluster
+test/fe-pg/cluster/down.sh [--instance NAME]                 # removes containers, network, volumes
 ```
 
 `--output` defaults to `$STARROCKS_OUTPUT`, then `<repo>/output`. It must contain `fe/` (a `./build.sh --fe` result).
@@ -51,16 +52,35 @@ the container patches its private copy, never the mounted output. The observer's
 `up.sh` starts the leader, registers the follower, observer and BE with `ALTER SYSTEM ADD FOLLOWER|OBSERVER|BACKEND`,
 starts them, and waits until `SHOW FRONTENDS` has three alive nodes and `SHOW BACKENDS` one.
 
-| Host port | Service |
-| --- | --- |
-| 56501 | Postgres 14 (user `postgres`, password `fepg`) |
-| 56510 / 56511 | leader FE MySQL / HTTP |
-| 56512 / 56513 | follower FE MySQL / HTTP |
-| 56514 / 56515 | observer FE MySQL / HTTP |
-| 56532 | observer PG port (container 5432) |
-| 56520 | BE HTTP |
+### Instances
 
-Containers are named `fepg-ws5-*` on network `fepg-ws5-net` (subnet `172.31.56.0/24`, override with `FEPG_SUBNET`).
+Several independent clusters can run at once, one per agent. `FEPG_INSTANCE` (or `--instance NAME` on `up.sh`,
+`down.sh`, `run_smoke.sh` and every runner) selects the compose project `fepg-<instance>`, the container and network
+names, a distinct subnet and a host port base. All harnesses read the same variable, so after
+`export FEPG_INSTANCE=ws3` every command below targets the ws3 cluster.
+
+| Instance | Port base | Subnet |
+| --- | --- | --- |
+| ws5 (default) | 56500 | 172.31.56.0/24 |
+| ws2 | 56200 | 172.31.52.0/24 |
+| ws3 | 56300 | 172.31.53.0/24 |
+| ws4 | 56400 | 172.31.54.0/24 |
+| coord | 56600 | 172.31.60.0/24 |
+
+Offsets from the base:
+
+| Offset | Service |
+| --- | --- |
+| +1 | Postgres 14 (user `postgres`, password `fepg`) |
+| +10 / +11 | leader FE MySQL / HTTP |
+| +12 / +13 | follower FE MySQL / HTTP |
+| +14 / +15 | observer FE MySQL / HTTP |
+| +20 | BE HTTP |
+| +32 | observer PG port (container 5432) |
+
+Example for ws5: Postgres 56501, leader 56510, observer MySQL 56514, observer PG 56532.
+
+Containers are named `fepg-<instance>-*` on network `fepg-<instance>-net` (override the subnet with `FEPG_SUBNET`).
 Images: FE `FEPG_FE_IMAGE` (default `starrocks/fe-ubuntu:4.1.7`, used only as a JDK 17 runtime for the mounted build),
 BE `FEPG_BE_IMAGE` (default `starrocks/be-ubuntu:4.1.8`; see "BE image" below).
 
@@ -119,7 +139,7 @@ differ until WS3 decides the semantics, because StarRocks returns NULL for `1/0`
 **Corpus replay** (`corpus_replay/replay.py`). Reads the WS4 `*.jsonl` files, replays each statement with libpq
 (simple or extended with `$n` parameters), checks that it runs and that column names and type OIDs equal the recorded
 ones. Prints a pass rate per client. `--target postgres` replays against the reference container; the corpus was
-recorded from stock Postgres, so that is the harness self-check. When the corpus directory is absent the run exits 2.
+recorded from stock Postgres, so that is the harness self-check. The default corpus is the in-tree `fe/fe-pg/src/test/resources/pg-corpus` (exit 2 when absent). With `--target postgres` its `seed.sql` is loaded first (`--load-seed FILE` overrides).
 
 **SQL tester over PG** (`sqltester/run_pg.py`). Replaces `lib.sr_sql_lib.MysqlLib` with `lib.pg_lib.PgLib` at start-up
 and runs the unmodified `test/run.py` against the R files recorded on the MySQL port. `dual_dialect_cases.txt` is a
@@ -133,9 +153,9 @@ The catalog-burst PG side needs M3 and reports "unsupported" before that.
 
 ## Environment variables
 
-`FEPG_MYSQL_HOST/PORT`, `FEPG_PG_HOST/PORT/USER/PASSWORD/DBNAME` (default dbname `default_catalog`),
+`FEPG_INSTANCE` (selects every default port), `FEPG_MYSQL_HOST/PORT`, `FEPG_PG_HOST/PORT/USER/PASSWORD/DBNAME` (default dbname `default_catalog`),
 `FEPG_REF_HOST/PORT/USER/PASSWORD/DBNAME` (reference Postgres), `FEPG_LOADER_HOST/PORT` (the leader, used for DDL and
-loading), `FEPG_SMOKE_*`, `FEPG_JAVA_IMAGE`, `FEPG_PGJDBC_VERSION`, `FEPG_CACHE`. Defaults match the compose cluster.
+loading), `FEPG_SMOKE_*`, `FEPG_JAVA_IMAGE`, `FEPG_PGJDBC_VERSION`, `FEPG_CACHE`. Defaults match the compose cluster of the selected instance. A build without `com.starrocks.pg.StarRocksFE` (check `unzip -l output/fe/lib/fe-pg-main.jar`) cannot use `up.sh --pg`: the observer exits with ClassNotFoundException.
 
 ## CI
 

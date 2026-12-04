@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the per-client smoke tests against one PG endpoint.
-#   run_smoke.sh --kind postgres|fepg [--host H] [--port P] [--built M0|M1|M2|M3] [--client psql,pgjdbc,...] [-- pytest args]
-# Defaults: fepg -> observer PG port 127.0.0.1:56532; postgres -> reference container 127.0.0.1:56501.
+#   run_smoke.sh [--instance ws5|ws2|ws3|ws4|coord] --kind postgres|fepg [--host H] [--port P] [--built M0|M1|M2|M3] [--client psql,pgjdbc,...] [-- pytest args]
+# Defaults: fepg -> the instance's observer PG port (base+32); postgres -> the instance's reference container (base+1).
 # Checks needing a milestone later than --built are expected failures. Validate the harness itself with
 #   run_smoke.sh --kind postgres        (every check must pass)
 set -euo pipefail
@@ -11,6 +11,7 @@ PY="${FEPG_PYTHON:-$ROOT/.venv-fepg/bin/python}"
 KIND=fepg; BUILT=M3; CLIENTS="psql,pgjdbc,psycopg3,psycopg2,sqlalchemy"; EXTRA=()
 while [ $# -gt 0 ]; do
     case "$1" in
+        --instance) export FEPG_INSTANCE=$2; shift 2 ;;
         --kind) KIND=$2; shift 2 ;;
         --host) export FEPG_SMOKE_HOST=$2; shift 2 ;;
         --port) export FEPG_SMOKE_PORT=$2; shift 2 ;;
