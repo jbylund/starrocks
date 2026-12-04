@@ -74,8 +74,8 @@ final class CursorStatements {
     }
 
     private static String name(String raw) {
-        String n = raw.startsWith("\"") ? raw.substring(1, raw.length() - 1) : raw;
-        return PgSessionImpl.key(n);
+        // a quoted identifier keeps its case, an unquoted one is folded to lower case
+        return raw.startsWith("\"") ? raw.substring(1, raw.length() - 1) : raw.toLowerCase(Locale.ROOT);
     }
 
     /**
@@ -88,6 +88,20 @@ final class CursorStatements {
         }
         PgSessionImpl.Cursor c = session.cursors().get(name(m.group(3)));
         return c == null ? null : c.buffer.header();
+    }
+
+    /** The RowDescription of the cursor with this exact name, or null when there is none. */
+    byte[] headerOfCursor(String name) {
+        PgSessionImpl.Cursor c = session.cursors().get(name);
+        return c == null ? null : c.buffer.header();
+    }
+
+    boolean exists(String name) {
+        return session.cursors().containsKey(name);
+    }
+
+    boolean drop(String name) {
+        return session.cursors().remove(name) != null;
     }
 
     /**

@@ -608,4 +608,27 @@ public class PgProtocolHandlerTest {
             Assertions.assertEquals("transaction_isolation", m.get(0).cstr(2), sql);
         }
     }
+
+    @Test
+    public void describeAndCloseOfAPortalNameReachSqlCursors() throws Exception {
+        f.script = sql -> f.rows("a", "b", "c");
+        // psycopg 3 server-side cursor: DECLARE, Describe Portal on the cursor name, then SQL FETCH
+        f.send(Wire.query("BEGIN"));
+        f.send(Wire.parse("", "DECLARE \"Srv1\" CURSOR FOR select c from t"), Wire.bind("", "", new String[0]),
+                Wire.execute("", 0), Wire.sync());
+        List<Wire.Msg> m = f.send(Wire.describe('P', "Srv1"), Wire.sync());
+        Assertions.assertEquals("TZ", types(m));
+        Assertions.assertEquals(1, m.get(0).int2(0));
+        Assertions.assertEquals("c", m.get(0).cstr(2));
+        Assertions.assertEquals("34000", f.send(Wire.describe('P', "srv1"), Wire.sync()).get(0).field('C'),
+                "a quoted cursor name keeps its case");
+        m = f.send(Wire.parse("", "FETCH FORWARD 2 FROM \"Srv1\""), Wire.bind("", "", new String[0]),
+                Wire.describe('P', ""), Wire.execute("", 0), Wire.sync());
+        Assertions.assertEquals("12TDDCZ", types(m));
+        Assertions.assertEquals("FETCH 2", m.get(5).cstr(0));
+        // Close with kind P drops the cursor
+        Assertions.assertEquals("3Z", types(f.send(Wire.close('P', "Srv1"), Wire.sync())));
+        Assertions.assertEquals("34000", f.send(Wire.describe('P', "Srv1"), Wire.sync()).get(0).field('C'));
+        Assertions.assertEquals("34000", f.send(Wire.query("FETCH 1 FROM \"Srv1\"")).get(0).field('C'));
+    }
 }
