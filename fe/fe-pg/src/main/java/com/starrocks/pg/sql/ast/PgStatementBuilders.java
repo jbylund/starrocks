@@ -21,8 +21,10 @@ import com.starrocks.qe.ConnectContext;
 import com.starrocks.sql.ast.StatementBase;
 import com.starrocks.sql.ast.expression.ArithmeticExpr;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -57,6 +59,7 @@ public final class PgStatementBuilders {
     public static Built buildWithParameters(PgQuery.Node node, String text, PgSession session, long sqlMode) {
         Set<Integer> intDivide = new HashSet<>();
         Set<Integer> roundCasts = new HashSet<>();
+        Map<Integer, com.starrocks.type.Type> arrayTypes = new HashMap<>();
         PgBuildState state = new PgBuildState(session, sqlMode, intDivide, roundCasts);
         StatementBase statement = state.statements.build(node, text);
         Built first = new Built(statement, state.maxParam, state.parameterParents);
@@ -66,13 +69,27 @@ public final class PgStatementBuilders {
         }
         for (int round = 0; round < MAX_ROUNDS; round++) {
             PgBuildState probe = new PgBuildState(session, sqlMode, new HashSet<>(intDivide), new HashSet<>(roundCasts));
+            probe.arrayTypes.putAll(arrayTypes);
             StatementBase copy = probe.statements.build(node, text);
+            boolean failed = false;
             try {
                 CompatAnalyzer.analyze(analyzable(copy), ctx);
             } catch (RuntimeException e) {
-                break;
+                failed = true;   // a comparison with an array literal fails analysis; the operand types are still known
             }
             boolean changed = false;
+            for (int i = 0; i < probe.arrayCompares.size(); i++) {
+                PgBuildState.ArrayCompare c = probe.arrayCompares.get(i);
+                com.starrocks.sql.ast.expression.Expr other = c.literalRight() ? c.predicate().getChild(0)
+                        : c.predicate().getChild(1);
+                if (!arrayTypes.containsKey(i) && other.getType() != null && other.getType().isArrayType()) {
+                    arrayTypes.put(i, other.getType());
+                    changed = true;
+                }
+            }
+            if (failed && !changed) {
+                break;
+            }
             List<ArithmeticExpr> divisions = probe.divisions;
             for (int i = 0; i < divisions.size(); i++) {
                 ArithmeticExpr d = divisions.get(i);
@@ -95,10 +112,11 @@ public final class PgStatementBuilders {
                 break;
             }
         }
-        if (intDivide.isEmpty() && roundCasts.isEmpty()) {
+        if (intDivide.isEmpty() && roundCasts.isEmpty() && arrayTypes.isEmpty()) {
             return first;
         }
         PgBuildState last = new PgBuildState(session, sqlMode, intDivide, roundCasts);
+        last.arrayTypes.putAll(arrayTypes);
         StatementBase rebuilt = last.statements.build(node, text);
         return new Built(rebuilt, last.maxParam, last.parameterParents);
     }

@@ -262,7 +262,9 @@ final class PgSubqueryRewriter {
      * when the query is not a plain select. An empty result is NULL here and an empty array in PG.
      */
     static Expr arraySubquery(QueryStatement query) {
-        if (!(query.getQueryRelation() instanceof SelectRelation r) || !simple(r, true)) {
+        if (!(query.getQueryRelation() instanceof SelectRelation r) || !simple(r, true)
+                || r.getRelation() instanceof com.starrocks.sql.ast.TableFunctionRelation) {
+            // a table function in FROM may read the outer row (unnest(tc.reloptions)), which StarRocks cannot resolve
             return null;
         }
         SelectListItem item = r.getSelectList().getItems().get(0);

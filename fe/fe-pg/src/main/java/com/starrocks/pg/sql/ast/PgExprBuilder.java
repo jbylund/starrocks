@@ -496,18 +496,18 @@ final class PgExprBuilder {
             case "||":
                 return new FunctionCallExpr("concat", List.of(left, right));
             case "=":
-                return new BinaryPredicate(BinaryType.EQ, left, right);
+                return comparison(BinaryType.EQ, left, right);
             case "<>":
             case "!=":
-                return new BinaryPredicate(BinaryType.NE, left, right);
+                return comparison(BinaryType.NE, left, right);
             case "<":
-                return new BinaryPredicate(BinaryType.LT, left, right);
+                return comparison(BinaryType.LT, left, right);
             case "<=":
-                return new BinaryPredicate(BinaryType.LE, left, right);
+                return comparison(BinaryType.LE, left, right);
             case ">":
-                return new BinaryPredicate(BinaryType.GT, left, right);
+                return comparison(BinaryType.GT, left, right);
             case ">=":
-                return new BinaryPredicate(BinaryType.GE, left, right);
+                return comparison(BinaryType.GE, left, right);
             case "~~":
                 return new LikePredicate(LikePredicate.Operator.LIKE, left, right);
             case "!~~":
@@ -686,6 +686,32 @@ final class PgExprBuilder {
                 c.hasDefresult() ? build(c.getDefresult()) : null);
     }
 
+    /**
+     * int2vector and oidvector columns are subscripted from 0 in PG and arrays from 1 here, and PG gives NULL for a subscript
+     * outside the array where StarRocks raises an error.
+     */
+    private Expr subscript(PgQuery.Node arg, Expr index) {
+        if (index instanceof IntLiteral lit && lit.getLongValue() >= 1 && !isVector(arg)) {
+            return index;
+        }
+        Expr shifted = isVector(arg) ? new ArithmeticExpr(ArithmeticExpr.Operator.ADD, index, new IntLiteral(1)) : index;
+        return new FunctionCallExpr("if", List.of(new BinaryPredicate(BinaryType.GE, shifted.clone(), new IntLiteral(1)),
+                shifted, new NullLiteral()));
+    }
+
+    private boolean isVector(PgQuery.Node arg) {
+        if (arg.getNodeCase() != PgQuery.Node.NodeCase.COLUMN_REF) {
+            return false;
+        }
+        List<String> parts = names(arg.getColumnRef().getFieldsList());
+        return ZERO_BASED.contains(parts.get(parts.size() - 1).toLowerCase(java.util.Locale.ROOT))
+                || st.zeroBased.contains(parts.get(parts.size() - 1).toLowerCase(java.util.Locale.ROOT));
+    }
+
+    /** The columns of the catalog that are int2vector or oidvector. */
+    static final java.util.Set<String> ZERO_BASED = java.util.Set.of("indkey", "indoption", "indclass", "indcollation",
+            "proargtypes");
+
     private Expr indirection(PgQuery.A_Indirection ind) {
         Expr base = build(ind.getArg());
         for (PgQuery.Node step : ind.getIndirectionList()) {
@@ -695,7 +721,7 @@ final class PgExprBuilder {
                     if (idx.getIsSlice()) {
                         throw PgParsingException.unsupported("array slices");
                     }
-                    base = new CollectionElementExpr(base, build(idx.getUidx()), true);
+                    base = new CollectionElementExpr(base, subscript(ind.getArg(), build(idx.getUidx())), true);
                     break;
                 }
                 case STRING:
@@ -771,6 +797,30 @@ final class PgExprBuilder {
 
     private static boolean isTextType(String name) {
         return name.equals("text") || name.equals("varchar") || name.equals("name") || name.equals("bpchar");
+    }
+
+    /**
+     * A comparison with a PG array literal in string form, such as {@code indkey = '{0}'}. The literal reads as an array of
+     * the other operand's element type; the type pass finds that type and the next round builds the array.
+     */
+    private Expr comparison(BinaryType type, Expr left, Expr right) {
+        boolean literalRight = right instanceof StringLiteral r && arrayItems(r.getValue()) != null;
+        boolean literalLeft = left instanceof StringLiteral l && arrayItems(l.getValue()) != null;
+        if (literalRight == literalLeft) {
+            return new BinaryPredicate(type, left, right);
+        }
+        int index = st.arrayCompares.size();
+        com.starrocks.type.Type known = st.arrayTypes.get(index);
+        if (known instanceof com.starrocks.type.ArrayType array) {
+            if (literalRight) {
+                right = arrayLiteral(((StringLiteral) right).getValue(), array);
+            } else {
+                left = arrayLiteral(((StringLiteral) left).getValue(), array);
+            }
+        }
+        BinaryPredicate predicate = new BinaryPredicate(type, left, right);
+        st.arrayCompares.add(new PgBuildState.ArrayCompare(predicate, literalRight));
+        return predicate;
     }
 
     /** {@code '{1,2,3}'::int[]} becomes {@code CAST(ARRAY[1,2,3] AS ARRAY<INT>)}; null when the text is not simple. */
@@ -882,7 +932,25 @@ final class PgExprBuilder {
         if (provider.isEmpty()) {
             return Optional.empty();
         }
-        return provider.get().resolveFunction(name, args, st.session);
+        return provider.get().resolveFunction(name, args, st.session).map(PgExprBuilder::explicitCasts);
+    }
+
+    /**
+     * A cast the provider built from a {@code Type} has no {@code TypeDef}, and the StarRocks analyzer compares an explicit
+     * cast with it by dereferencing the missing {@code TypeDef}. Every cast of this tree becomes an explicit one.
+     */
+    private static Expr explicitCasts(Expr e) {
+        for (int i = 0; i < e.getChildren().size(); i++) {
+            Expr child = e.getChild(i);
+            Expr changed = explicitCasts(child);
+            if (changed != child) {
+                e.setChild(i, changed);
+            }
+        }
+        if (e instanceof CastExpr cast && cast.getTargetTypeDef() == null) {
+            return new CastExpr(new TypeDef(cast.getType()), cast.getChild(0));
+        }
+        return e;
     }
 
     private Expr sqlValueFunction(PgQuery.SQLValueFunction f) {
