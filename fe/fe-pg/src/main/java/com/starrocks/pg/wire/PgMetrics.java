@@ -14,8 +14,8 @@
 
 package com.starrocks.pg.wire;
 
-import com.starrocks.metric.LongCounterMetric;
 import com.starrocks.pg.compat.CompatMetrics;
+import com.starrocks.pg.compat.CompatWireMetrics;
 
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -27,23 +27,23 @@ public final class PgMetrics {
     private static volatile PgMetrics instance;
 
     private final AtomicLong connectionsCurrent = new AtomicLong();
-    private final LongCounterMetric connectionsTotal;
-    private final LongCounterMetric startupFailures;
-    private final LongCounterMetric authFailures;
-    private final LongCounterMetric protocolErrors;
-    private final LongCounterMetric cancelRequests;
-    private final LongCounterMetric adapterRows;
+    private final CompatWireMetrics.Counter connectionsTotal;
+    private final CompatWireMetrics.Counter startupFailures;
+    private final CompatWireMetrics.Counter authFailures;
+    private final CompatWireMetrics.Counter protocolErrors;
+    private final CompatWireMetrics.Counter cancelRequests;
+    private final CompatWireMetrics.Counter adapterRows;
 
     private PgMetrics() {
         CompatMetrics.gauge("pg_connections_current", "Open PG connections", connectionsCurrent::get);
-        connectionsTotal = CompatMetrics.counter("pg_connections_total", "PG connections that completed startup");
-        startupFailures = CompatMetrics.counter("pg_startup_failures_total",
+        connectionsTotal = CompatWireMetrics.counter("pg_connections_total", "PG connections that completed startup");
+        startupFailures = CompatWireMetrics.counter("pg_startup_failures_total",
                 "PG connections that failed before authentication");
-        authFailures = CompatMetrics.counter("pg_auth_failures_total", "PG logins refused");
-        protocolErrors = CompatMetrics.counter("pg_protocol_errors_total",
+        authFailures = CompatWireMetrics.counter("pg_auth_failures_total", "PG logins refused");
+        protocolErrors = CompatWireMetrics.counter("pg_protocol_errors_total",
                 "PG messages that broke the protocol and closed the connection");
-        cancelRequests = CompatMetrics.counter("pg_cancel_requests_total", "PG cancel requests received");
-        adapterRows = CompatMetrics.counter("pg_adapter_rows_total", "Rows re-encoded from MySQL text to PG messages");
+        cancelRequests = CompatWireMetrics.counter("pg_cancel_requests_total", "PG cancel requests received");
+        adapterRows = CompatWireMetrics.counter("pg_adapter_rows_total", "Rows re-encoded from MySQL text to PG messages");
     }
 
     public static PgMetrics get() {

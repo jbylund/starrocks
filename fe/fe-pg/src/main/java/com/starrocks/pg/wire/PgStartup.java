@@ -14,7 +14,6 @@
 
 package com.starrocks.pg.wire;
 
-import com.starrocks.authentication.AuthenticationException;
 import com.starrocks.common.DdlException;
 import com.starrocks.pg.api.PgConfig;
 import com.starrocks.pg.api.PgServices;
@@ -22,15 +21,12 @@ import com.starrocks.pg.api.PgSettingsRegistry;
 import com.starrocks.pg.api.PgSqlException;
 import com.starrocks.pg.api.PgStatementDescriber;
 import com.starrocks.pg.api.PgStatementSplitter;
-import com.starrocks.pg.compat.CompatAuth;
 import com.starrocks.pg.compat.CompatMetadata;
-import com.starrocks.pg.compat.CompatProcessor;
 import com.starrocks.pg.compat.CompatSessions;
+import com.starrocks.pg.compat.CompatWireStartup;
 import com.starrocks.pg.wire.adapter.PgChannel;
 import com.starrocks.pg.wire.adapter.PgConnectContext;
 import com.starrocks.pg.wire.adapter.PgReadListener;
-import com.starrocks.qe.ConnectProcessor;
-import com.starrocks.server.GlobalStateMgr;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.xnio.StreamConnection;
@@ -73,7 +69,7 @@ public final class PgStartup {
         PgConnectContext ctx = new PgConnectContext(connection);
         boolean ready = false;
         try {
-            ctx.setGlobalStateMgr(GlobalStateMgr.getCurrentState());
+            CompatWireStartup.bindGlobalState(ctx);
             ctx.setConnectionId(CompatSessions.nextConnectionId());
             ctx.resetConnectionStartTime();
             ctx.setThreadLocalInfo();
@@ -207,13 +203,12 @@ public final class PgStartup {
             metrics.startupFailed();
             return false;
         }
-        try {
-            CompatAuth.authenticate(ctx, CompatAuth.passwordCredentials(user, password,
-                    channel.getRemoteIp()));
-        } catch (AuthenticationException e) {
+        Optional<String> authFailure = CompatWireStartup.authenticatePassword(ctx, user, password,
+                channel.getRemoteIp());
+        if (authFailure.isPresent()) {
             metrics.authFailed();
             LOG.info("PG login failed for user {} from {}: {}", user, channel.getRemoteHostPortString(),
-                    e.getMessage());
+                    authFailure.get());
             return fatal(channel, out, "28P01", "password authentication failed for user \"" + user + "\"");
         }
         ctx.pinCapabilities();
@@ -244,8 +239,7 @@ public final class PgStartup {
             return fatal(channel, out, e instanceof PgSqlException p ? p.sqlState() : "3D000", e.getMessage());
         }
 
-        ConnectProcessor processor = CompatProcessor.create(ctx);
-        PgReadListener listener = new PgReadListener(ctx, processor, config);
+        PgReadListener listener = PgReadListener.create(ctx, config);
         channel.translator().setRowCounter(metrics::adapterRows);
         PgProtocolHandler handler = new PgProtocolHandler(session, out, channel.translator(), listener, config,
                 splitter, settings, describer, style, metrics);

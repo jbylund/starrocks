@@ -14,7 +14,6 @@
 
 package com.starrocks.pg.wire;
 
-import com.starrocks.mysql.MysqlCapability;
 import com.starrocks.pg.api.PgConfig;
 import com.starrocks.pg.api.PgDescription;
 import com.starrocks.pg.api.PgSettingsRegistry;
@@ -39,7 +38,7 @@ public final class HandlerFixture {
     public final ResultTranslator translator = new ResultTranslator(out);
     public final PgSessionImpl session = new PgSessionImpl(null);
     public final List<String> executed = new ArrayList<>();
-    public final MysqlPackets mysql = new MysqlPackets(MysqlCapability.DEFAULT_CAPABILITY);
+    public final MysqlPackets mysql = MysqlPackets.pinned();
     public final PgConfig config;
     public PgProtocolHandler handler;
     /** What the fake processor answers for a statement text; the default is a one-column, one-row SELECT. */

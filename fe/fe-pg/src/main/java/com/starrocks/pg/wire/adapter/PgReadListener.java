@@ -66,6 +66,10 @@ public class PgReadListener implements ChannelListener<ConduitStreamSourceChanne
     private volatile boolean closing;
     private PgProtocolHandler handler;
 
+    public static PgReadListener create(PgConnectContext ctx, PgConfig config) {
+        return new PgReadListener(ctx, CompatProcessor.create(ctx), config);
+    }
+
     public PgReadListener(PgConnectContext ctx, ConnectProcessor processor, PgConfig config) {
         this.ctx = ctx;
         this.processor = processor;
