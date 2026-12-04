@@ -1,0 +1,56 @@
+select cast(a as int), a::bigint, a::text, a::varchar(10), a::numeric(10, 2), a::timestamp, a::date, a::boolean, a::float8, a::double precision from t
+>>> SELECT CAST(`a` AS INT) AS `a`, CAST(`a` AS BIGINT) AS `a`, CAST(`a` AS VARCHAR(1048576)) AS `a`, CAST(`a` AS VARCHAR(10)) AS `a`, CAST(`a` AS DECIMAL64(10,2)) AS `a`, CAST(`a` AS DATETIME) AS `a`, CAST(`a` AS DATE) AS `a`, CAST(`a` AS BOOLEAN) AS `a`, CAST(`a` AS DOUBLE) AS `a`, CAST(`a` AS DOUBLE) AS `a`
+FROM `t`
+----
+select a::int2, a::int4, a::int8, a::real, a::bpchar from t
+>>> SELECT CAST(`a` AS SMALLINT) AS `a`, CAST(`a` AS INT) AS `a`, CAST(`a` AS BIGINT) AS `a`, CAST(`a` AS FLOAT) AS `a`, CAST(`a` AS CHAR(1)) AS `a`
+FROM `t`
+----
+select a::bytea from t
+>>> SELECT CAST(`a` AS VARBINARY) AS `a`
+FROM `t`
+----
+select a::json from t
+>>> SELECT CAST(`a` AS JSON) AS `a`
+FROM `t`
+----
+select a::jsonb from t
+>>> SELECT CAST(`a` AS JSON) AS `a`
+FROM `t`
+----
+select a::uuid from t
+>>> ERROR 0A000 the type uuid is not supported
+----
+select '1'::int, date '2020-01-02', timestamp '2020-01-02 03:04:05', interval '1 day', interval '2 hours'
+>>> SELECT CAST('1' AS INT) AS `int4`, CAST('2020-01-02' AS DATE) AS `date`, CAST('2020-01-02 03:04:05' AS DATETIME) AS `timestamp`, interval 1 DAY AS `interval`, interval 2 HOUR AS `interval`
+----
+select now(), current_timestamp, current_date, current_user
+>>> SELECT now() AS `now`, now() AS `current_timestamp`, curdate() AS `current_date`, 'root' AS `current_user`
+----
+select '{1,2,3}'::int[], array[1, 2, 3], a[1] from t
+>>> SELECT CAST((['1', '2', '3']) AS ARRAY<INT>) AS `int4`, [1, 2, 3] AS `array`, `a`[1] AS `a`
+FROM `t`
+----
+select a::oid from t
+>>> SELECT CAST(`a` AS BIGINT) AS `a`
+FROM `t`
+----
+select e'a\nb', $$dollar$$, 'it''s'
+>>> SELECT 'a
+b' AS `?column?`, 'dollar' AS `?column?`, 'it\'s' AS `?column?`
+----
+select b'101'
+>>> ERROR 0A000 bit string literals is not supported
+----
+select x'ff'
+>>> ERROR 0A000 bit string literals is not supported
+----
+select 'true'::boolean, 'f'::boolean, 'Yes'::bool, 'o'::boolean
+>>> ERROR 22P02 invalid input syntax for type boolean: "o"
+----
+select 'maybe'::boolean
+>>> ERROR 22P02 invalid input syntax for type boolean: "maybe"
+----
+select amount::int, id::bigint, 5::int from t
+>>> SELECT CAST(`amount` AS INT) AS `amount`, CAST(`id` AS BIGINT) AS `id`, CAST(5 AS INT) AS `int4`
+FROM `t`

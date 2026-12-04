@@ -20,6 +20,7 @@ import com.starrocks.sql.ast.StatementBase;
 import com.starrocks.sql.parser.SqlDialectParser;
 import com.starrocks.sql.parser.SqlParser;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -33,6 +34,11 @@ public class PgDialectParserTest {
         boolean found = StreamSupport.stream(ServiceLoader.load(SqlDialectParser.class).spliterator(), false)
                 .anyMatch(p -> p instanceof PgDialectParser && "postgres".equals(p.dialect()));
         Assertions.assertTrue(found);
+    }
+
+    @BeforeEach
+    public void context() {
+        PgGoldenTest.ensureContext();
     }
 
     @Test

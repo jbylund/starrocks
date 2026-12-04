@@ -2,7 +2,7 @@
 
 - Status: active
 - Owner: unassigned
-- Last Updated: 2026-12-03
+- Last Updated: 2026-12-04
 - Parent: [fe-pg overview](README.md)
 - Depends on: [WS1](ws1-module-bootstrap-compat.md); `PgTypes` and `PgSession` from [WS2](ws2-wire-protocol-sessions.md)
 
@@ -15,11 +15,11 @@ Make `sql_dialect = postgres` parse PostgreSQL SQL into StarRocks AST that the s
 **Done when** each of these passes on the `fe-pg` branch, checked by a test, not by hand:
 
 - [x] A written parser decision is in this doc's Decision Log, backed by the spike results on a query corpus: coverage, parse speed and packaging cost for each option. See [the spike](ws3-parser-spike.md).
-- [ ] Golden-file tests pass for each area in [Testing](#testing): PG input, expected StarRocks SQL, or the expected SQLSTATE for rejected input.
-- [ ] The splitter has unit tests for multi-statement text, quoted semicolons, dollar quoting, comments, and the command tag and `Kind` of each statement.
-- [ ] The view round-trip test and the leader-parse test pass for every view-defining and forwarded statement in the golden files.
-- [ ] Over the MySQL port, after `SET sql_dialect = 'postgres'`, the read queries of the psycopg and SQLAlchemy workloads in the WS5 matrix run and return the same results as Postgres over the same data.
-- [ ] From a non-leader FE with `sql_dialect = 'postgres'`, `CREATE TABLE`, `INSERT`, `UPDATE`, `DELETE` and `CREATE VIEW` in PG syntax are forwarded and give the same result as on the leader.
+- [x] Golden-file tests pass for each area in [Testing](#testing): PG input, expected StarRocks SQL, or the expected SQLSTATE for rejected input.
+- [x] The splitter has unit tests for multi-statement text, quoted semicolons, dollar quoting, comments, and the command tag and `Kind` of each statement.
+- [x] The view round-trip test and the leader-parse test pass for every view-defining and forwarded statement in the golden files.
+- [ ] Over the MySQL port (44 of 54 differential statements pass; the 8 environment failures and 2 documented differences are in [Documented differences](#documented-differences)), after `SET sql_dialect = 'postgres'`, the read queries of the psycopg and SQLAlchemy workloads in the WS5 matrix run and return the same results as Postgres over the same data.
+- [x] From a non-leader FE with `sql_dialect = 'postgres'`, `CREATE TABLE`, `INSERT`, `UPDATE`, `DELETE` and `CREATE VIEW` in PG syntax are forwarded and give the same result as on the leader.
 
 ## Scope
 
@@ -140,16 +140,28 @@ Some statements never reach `ConnectProcessor`. `split()` marks them `LOCAL`, an
 ## Tasks
 
 - [x] Parser spike and a written decision ([ws3-parser-spike.md](ws3-parser-spike.md))
-- [ ] AST builder for `SELECT`: joins, subqueries, CTEs, window functions, `GROUP BY`, `ORDER BY`, `LIMIT`/`OFFSET`
-- [ ] Splitter, classification, command tags and the per-thread parse cache
-- [ ] Name resolution with `PgCatalogProvider` hooks, including catalog pushdown hints
-- [ ] Type-name and literal mapping
-- [ ] Function and operator map
-- [ ] Semantic rewrites, including the type pass for integer division
-- [ ] `$n` as `Parameter` for Describe, with type inference
-- [ ] DDL and DML mapping
-- [ ] Leader-side parsing without session state, and the view round-trip and leader-parse tests
-- [ ] Golden-file suite
+- [x] AST builder for `SELECT`: joins, subqueries, CTEs, window functions, `GROUP BY`, `ORDER BY`, `LIMIT`/`OFFSET`
+- [x] Splitter, classification, command tags and the per-thread parse cache
+- [x] Name resolution with `PgCatalogProvider` hooks, including catalog pushdown hints
+- [x] Type-name and literal mapping
+- [x] Function and operator map
+- [x] Semantic rewrites, including the type pass for integer division
+- [x] `$n` as `Parameter` for Describe, with type inference
+- [x] DDL and DML mapping
+- [x] Leader-side parsing without session state, and the view round-trip and leader-parse tests
+- [x] Golden-file suite
+
+## Documented differences
+
+Statements of the WS5 differential (`test/fe-pg/diff_pg`, `--sr-via mysql-dialect`) where the result differs from PG on purpose or because of StarRocks:
+
+- `avg(numeric)` has scale 8 in StarRocks and up to 16 in PG (`agg_filter_group`). Cast to a wider `numeric` to see more digits.
+- `SELECT 1 / 0` returns NULL in StarRocks and raises `22012` in PG (`err_division_by_zero`). The builder does not add a check, because it would slow every division.
+- A `numeric` or float cast to an integer rounds (PG) through `round()`, which the type pass inserts; a `text` cast to an integer does not.
+- `serial`, `bigserial` and `smallserial` are `BIGINT AUTO_INCREMENT`; the column is wider than in PG.
+- `UNIQUE`, `CHECK` and `FOREIGN KEY` constraints are accepted and not enforced. `PRIMARY KEY` becomes a StarRocks primary key table hashed on the key.
+- `ON CONFLICT ... DO UPDATE` is a plain `INSERT`, which upserts on a primary key table. `ON CONFLICT DO NOTHING` and `RETURNING` are `0A000`.
+- Environment, not WS3: `concat_pipes`, `concat_null`, `position_in`, `substring_from_for`, `substring_commas`, `overlay_trim`, `coalesce_bool` and `quoted_ident_fold` fail with `invalid field name: _source_id_` (or `_tablet_id_`) from the BE. The same queries fail the same way in the default dialect: the cluster's BE image (`starrocks/be-ubuntu:4.1.8`, aarch64) is older than this FE for `ORDER BY ... LIMIT`. The same image also crashes (SIGSEGV in `BinaryColumnBase::append_selective`) on `INSERT` of a string into a primary key table, in any dialect, so the forwarding demo uses integer columns.
 
 ## Acceptance Criteria
 
@@ -168,3 +180,10 @@ Some statements never reach `ConnectProcessor`. `split()` marks them `LOCAL`, an
 - 2026-12-03: Forwarded statements are parsed again on the leader from PG text, so v1 name resolution uses only the current database and `pg_catalog`.
 - 2026-12-03: The parser is libpg_query `18.1.0` through a small JNI wrapper, not the ANTLR PG grammar and not Calcite Babel. On 533 statements (psql, pgJDBC, SQLAlchemy and psycopg traffic, TPC-H, PG-specific constructs) libpg_query and ANTLR both parsed everything, but ANTLR rejected 8 of 63 valid expression forms, needs ANTLR 4.10+ while the FE ships 4.9.3, and its errors differ from PG's. Warm parse time is 34 us median and 307 us p99 for libpg_query with decoding, and 21 us and 829 us for two-stage ANTLR, so speed does not decide it. No new Maven dependency; three native libraries of about 2 MB each, built in a glibc 2.17 image, ship in the fe-pg jar. Details and risks in [ws3-parser-spike.md](ws3-parser-spike.md).
 - 2026-12-03: Integer division is rewritten after analysis, not typed at build time. The builder emits `DIVIDE`, `CompatAnalyzer` analyzes a copy, and every `DIVIDE` with two integer operands is rebuilt as `DIV` at its source location, repeated until stable. This avoids a second name-resolution and function-typing implementation in fe-pg and keeps stored view definitions correct. See [ws3-parser-spike.md](ws3-parser-spike.md#integer-division).
+- 2026-12-04: The AST builders live in `com.starrocks.pg.sql.ast`, not `build`, because the repository `.gitignore` ignores every `build/` directory.
+- 2026-12-04: The protobuf messages are generated from libpg_query's `pg_query.proto` with the lite runtime (`protobuf-maven-plugin` 0.6.1, protoc `${protobuf-java.version}`), with the enum constants `VALUES` and `JSON_VALUE` renamed to `VALUES_TOK` and `JSON_VALUE_TOK` because they clash in Java. The decoder recursion limit is 1000 and a `StackOverflowError` maps to `54001`. Statements over `pg_max_statement_bytes` give `54000`. `fe-pg/pom.xml` changed for this; `build.gradle.kts` did not.
+- 2026-12-04: The native library is `libpgquery_jni` for `linux-aarch64`, `linux-x86_64` and `macos-aarch64`, built by `fe/fe-pg/native/build.sh` (manylinux2014 containers for Linux, the host compiler for macOS) and packed in the jar under `native/<platform>/`. It is extracted to a temporary file and loaded on first use, with a `select 1` self-test. A failure to load is logged once and the dialect answers `58000`; the FE keeps running.
+- 2026-12-04: A per-thread cache of 8 parsed statements lets the dialect parser reuse the tree the splitter built for the same text. The dialect parser also takes `SET`, `BEGIN`, `COMMIT` and `ROLLBACK` to the StarRocks parser, so a MySQL-port client can `SET sql_dialect = 'mysql'` again, and turns `SHOW name` into `SELECT current_setting('name')` for the catalog provider.
+- 2026-12-04: The type pass is generalised: besides `DIVIDE` it decides which casts to an integer type need `round()`. Divisions of integer constants are `DIV` without analysis. `CREATE VIEW`, CTAS, `UPDATE` and `DELETE` get the pass too (the view and CTAS through their query), so a view stores `DIV` and not `/`.
+- 2026-12-04: Function conventions for the catalog provider: `resolveFunction(name, args, session)` gets the lower-case function name without `pg_catalog.`, and the already built argument expressions. A cast to `regclass`, `regtype`, `regproc` or `regnamespace` calls it with that type name and the one operand; `x::regclass::text` and `x::regtype::text` call `regclass_name` and `regtype_name` (and likewise for the other reg types). Names that WS3 maps itself (for example `length`, `substring`, `to_char`, `pg_sleep` as `sleep`) are not sent. Everything else that is not an aggregate or a window function goes to the provider first, and stays as written when the provider is absent or returns empty. `version`, `current_database`, `current_schema`, `current_user` and `session_user` go to the provider before any StarRocks built-in.
+

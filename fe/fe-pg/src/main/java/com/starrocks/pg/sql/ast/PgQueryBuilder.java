@@ -1,0 +1,725 @@
+// Copyright 2021-present StarRocks, Inc. All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+
+package com.starrocks.pg.sql.ast;
+
+import com.google.common.collect.Lists;
+import com.starrocks.catalog.TableName;
+import com.starrocks.pg.api.PgCatalogHints;
+import com.starrocks.pg.api.PgCatalogProvider;
+import com.starrocks.pg.api.PgServices;
+import com.starrocks.pg.sql.proto.PgQuery;
+import com.starrocks.sql.analyzer.RelationId;
+import com.starrocks.sql.ast.CTERelation;
+import com.starrocks.sql.ast.ExceptRelation;
+import com.starrocks.sql.ast.GroupByClause;
+import com.starrocks.sql.ast.IntersectRelation;
+import com.starrocks.sql.ast.JoinOperator;
+import com.starrocks.sql.ast.JoinRelation;
+import com.starrocks.sql.ast.NormalizedTableFunctionRelation;
+import com.starrocks.sql.ast.QualifiedName;
+import com.starrocks.sql.ast.QueryRelation;
+import com.starrocks.sql.ast.QueryStatement;
+import com.starrocks.sql.ast.Relation;
+import com.starrocks.sql.ast.SelectList;
+import com.starrocks.sql.ast.SelectListItem;
+import com.starrocks.sql.ast.SelectRelation;
+import com.starrocks.sql.ast.SetOperationRelation;
+import com.starrocks.sql.ast.SetQualifier;
+import com.starrocks.sql.ast.SubqueryRelation;
+import com.starrocks.sql.ast.TableFunctionRelation;
+import com.starrocks.sql.ast.TableRelation;
+import com.starrocks.sql.ast.UnionRelation;
+import com.starrocks.sql.ast.ValuesRelation;
+import com.starrocks.sql.ast.expression.Expr;
+import com.starrocks.sql.ast.expression.FunctionCallExpr;
+import com.starrocks.sql.ast.expression.IntLiteral;
+import com.starrocks.sql.ast.expression.LimitElement;
+import com.starrocks.sql.ast.expression.LiteralExpr;
+import com.starrocks.sql.ast.expression.StringLiteral;
+import com.starrocks.sql.parser.NodePosition;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * Builds queries: SELECT, set operations, VALUES, CTEs, the FROM clause and name resolution for relations.
+ *
+ * <p>Name resolution (decision D6): PG database is the StarRocks catalog, PG schema the StarRocks database.
+ * {@code pg_catalog.x}, {@code information_schema.x} and unqualified {@code pg_*} names go to the catalog
+ * provider first, with the equality conjuncts of the WHERE clause as hints; if there is no provider or it returns
+ * nothing, they are ordinary table references.
+ */
+final class PgQueryBuilder {
+    private static final String PG_CATALOG = "pg_catalog";
+    private static final String INFORMATION_SCHEMA = "information_schema";
+
+    private final PgBuildState st;
+
+    /** Literal equalities of the WHERE clause being built: qualifier (or null), column, value. */
+    private List<Equality> equalities = List.of();
+    /** Number of table references in the FROM clause being built; hints without a qualifier need exactly one. */
+    private int fromTableCount;
+
+    private record Equality(String qualifier, String column, Object value) {
+    }
+
+    PgQueryBuilder(PgBuildState st) {
+        this.st = st;
+    }
+
+    // ------------------------------------------------------------------------------------------------ queries
+
+    QueryStatement query(PgQuery.SelectStmt select) {
+        return new QueryStatement(relation(select));
+    }
+
+    /** A full query relation: WITH, body, ORDER BY, LIMIT. */
+    QueryRelation relation(PgQuery.SelectStmt s) {
+        if (s.getLockingClauseCount() > 0) {
+            throw PgParsingException.unsupported("SELECT ... FOR UPDATE/SHARE");
+        }
+        if (s.hasIntoClause()) {
+            throw PgParsingException.unsupported("SELECT INTO");
+        }
+        List<CTERelation> ctes = s.hasWithClause() ? ctes(s.getWithClause()) : List.of();
+        Map<String, PgQuery.WindowDef> windows = new HashMap<>();
+        for (PgQuery.Node w : s.getWindowClauseList()) {
+            windows.put(w.getWindowDef().getName(), w.getWindowDef());
+        }
+        Map<String, PgQuery.WindowDef> saved = st.exprs.swapNamedWindows(windows);
+        QueryRelation rel;
+        try {
+            rel = body(s);
+            rel.setOrderBy(st.exprs.sortClause(s.getSortClauseList()));
+            rel.setLimit(limit(s));
+        } finally {
+            st.exprs.swapNamedWindows(saved);
+        }
+        if (s.hasWithClause()) {
+            rel.setHasRecursiveCTE(s.getWithClause().getRecursive());
+            ctes.forEach(rel::addCTERelation);
+        }
+        return rel;
+    }
+
+    private QueryRelation body(PgQuery.SelectStmt s) {
+        if (s.getValuesListsCount() > 0) {
+            return values(s);
+        }
+        if (s.getOp() == PgQuery.SetOperation.SETOP_UNION || s.getOp() == PgQuery.SetOperation.SETOP_INTERSECT
+                || s.getOp() == PgQuery.SetOperation.SETOP_EXCEPT) {
+            return setOperation(s);
+        }
+        return select(s);
+    }
+
+    private QueryRelation values(PgQuery.SelectStmt s) {
+        List<List<Expr>> rows = new ArrayList<>();
+        for (PgQuery.Node row : s.getValuesListsList()) {
+            rows.add(st.exprs.buildAll(row.getList().getItemsList()));
+        }
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < rows.get(0).size(); i++) {
+            names.add("column" + (i + 1));
+        }
+        return new ValuesRelation(rows, names);
+    }
+
+    private QueryRelation setOperation(PgQuery.SelectStmt s) {
+        QueryRelation left = relation(s.getLarg());
+        QueryRelation right = relation(s.getRarg());
+        SetQualifier qualifier = s.getAll() ? SetQualifier.ALL : SetQualifier.DISTINCT;
+        switch (s.getOp()) {
+            case SETOP_UNION:
+                return combine(UnionRelation.class, left, right, qualifier, UnionRelation::new);
+            case SETOP_INTERSECT:
+                return combine(IntersectRelation.class, left, right, qualifier, IntersectRelation::new);
+            default:
+                return combine(ExceptRelation.class, left, right, qualifier, ExceptRelation::new);
+        }
+    }
+
+    private interface SetFactory<T extends SetOperationRelation> {
+        T create(List<QueryRelation> relations, SetQualifier qualifier);
+    }
+
+    /** a UNION b UNION c is one n-ary relation, as the StarRocks parser builds it. */
+    private static <T extends SetOperationRelation> QueryRelation combine(Class<T> type, QueryRelation left,
+                                                                          QueryRelation right, SetQualifier q,
+                                                                          SetFactory<T> factory) {
+        if (type.isInstance(left) && ((SetOperationRelation) left).getQualifier() == q
+                && left.getOrderBy().isEmpty() && left.getLimit() == null && left.getCteRelations().isEmpty()) {
+            ((SetOperationRelation) left).addRelation(right);
+            return left;
+        }
+        return factory.create(Lists.newArrayList(left, right), q);
+    }
+
+    private QueryRelation select(PgQuery.SelectStmt s) {
+        boolean distinct = false;
+        for (PgQuery.Node d : s.getDistinctClauseList()) {
+            if (d.getNodeCase() != PgQuery.Node.NodeCase.NODE_NOT_SET) {
+                throw PgParsingException.unsupported("DISTINCT ON");
+            }
+            distinct = true;
+        }
+        List<Equality> savedEqualities = equalities;
+        int savedCount = fromTableCount;
+        equalities = s.hasWhereClause() ? collectEqualities(s.getWhereClause()) : List.of();
+        fromTableCount = countTables(s.getFromClauseList());
+        Relation from;
+        try {
+            from = from(s.getFromClauseList());
+        } finally {
+            equalities = savedEqualities;
+            fromTableCount = savedCount;
+        }
+        List<SelectListItem> items = new ArrayList<>();
+        for (PgQuery.Node t : s.getTargetListList()) {
+            items.add(selectItem(t.getResTarget()));
+        }
+        Expr where = s.hasWhereClause() ? st.exprs.build(s.getWhereClause()) : null;
+        GroupByClause groupBy = groupBy(s);
+        Expr having = s.hasHavingClause() ? st.exprs.build(s.getHavingClause()) : null;
+        return new SelectRelation(new SelectList(items, distinct), from, where, groupBy, having);
+    }
+
+    // ------------------------------------------------------------------------------------------------ select list
+
+    private SelectListItem selectItem(PgQuery.ResTarget t) {
+        PgQuery.Node val = t.getVal();
+        if (val.getNodeCase() == PgQuery.Node.NodeCase.COLUMN_REF) {
+            List<PgQuery.Node> fields = val.getColumnRef().getFieldsList();
+            if (fields.get(fields.size() - 1).getNodeCase() == PgQuery.Node.NodeCase.A_STAR) {
+                if (fields.size() == 1) {
+                    return new SelectListItem((TableName) null);
+                }
+                List<String> parts = PgExprBuilder.names(fields.subList(0, fields.size() - 1));
+                return new SelectListItem(tableName(parts));
+            }
+        }
+        Expr expr = st.exprs.build(val);
+        String alias = t.getName();
+        if (alias.isEmpty() && val.getNodeCase() != PgQuery.Node.NodeCase.COLUMN_REF) {
+            alias = defaultColumnName(val);
+        }
+        return new SelectListItem(expr, alias.isEmpty() ? null : alias);
+    }
+
+    private static TableName tableName(List<String> parts) {
+        switch (parts.size()) {
+            case 1:
+                return new TableName(null, parts.get(0));
+            case 2:
+                return new TableName(parts.get(0), parts.get(1));
+            default:
+                return new TableName(parts.get(0), parts.get(1), parts.get(2));
+        }
+    }
+
+    /** The name PG gives an output column that has no alias (FigureColname). */
+    static String defaultColumnName(PgQuery.Node n) {
+        switch (n.getNodeCase()) {
+            case COLUMN_REF: {
+                List<String> parts = PgExprBuilder.names(n.getColumnRef().getFieldsList());
+                return parts.get(parts.size() - 1);
+            }
+            case FUNC_CALL:
+                return PgFunctions.lastName(n.getFuncCall());
+            case TYPE_CAST: {
+                String inner = defaultColumnName(n.getTypeCast().getArg());
+                return inner.equals("?column?") ? PgTypeMapper.name(n.getTypeCast().getTypeName()) : inner;
+            }
+            case A_INDIRECTION: {
+                List<PgQuery.Node> steps = n.getAIndirection().getIndirectionList();
+                PgQuery.Node last = steps.get(steps.size() - 1);
+                return last.getNodeCase() == PgQuery.Node.NodeCase.STRING ? last.getString().getSval()
+                        : defaultColumnName(n.getAIndirection().getArg());
+            }
+            case CASE_EXPR:
+                return "case";
+            case COALESCE_EXPR:
+                return "coalesce";
+            case MIN_MAX_EXPR:
+                return n.getMinMaxExpr().getOp() == PgQuery.MinMaxOp.IS_GREATEST ? "greatest" : "least";
+            case A_ARRAY_EXPR:
+                return "array";
+            case ROW_EXPR:
+                return "row";
+            case GROUPING_FUNC:
+                return "grouping";
+            case COLLATE_CLAUSE:
+                return defaultColumnName(n.getCollateClause().getArg());
+            case A_EXPR:
+                if (n.getAExpr().getKind() == PgQuery.A_Expr_Kind.AEXPR_NULLIF) {
+                    return "nullif";
+                }
+                return "?column?";
+            case SUB_LINK:
+                switch (n.getSubLink().getSubLinkType()) {
+                    case EXISTS_SUBLINK:
+                        return "exists";
+                    case ARRAY_SUBLINK:
+                        return "array";
+                    case EXPR_SUBLINK: {
+                        PgQuery.SelectStmt sub = n.getSubLink().getSubselect().getSelectStmt();
+                        if (sub.getTargetListCount() == 1) {
+                            PgQuery.ResTarget rt = sub.getTargetList(0).getResTarget();
+                            return rt.getName().isEmpty() ? defaultColumnName(rt.getVal()) : rt.getName();
+                        }
+                        return "?column?";
+                    }
+                    default:
+                        return "?column?";
+                }
+            case SQLVALUE_FUNCTION:
+                return sqlValueName(n.getSqlvalueFunction().getOp());
+            default:
+                return "?column?";
+        }
+    }
+
+    private static String sqlValueName(PgQuery.SQLValueFunctionOp op) {
+        switch (op) {
+            case SVFOP_CURRENT_DATE:
+                return "current_date";
+            case SVFOP_CURRENT_TIME:
+            case SVFOP_CURRENT_TIME_N:
+                return "current_time";
+            case SVFOP_CURRENT_TIMESTAMP:
+            case SVFOP_CURRENT_TIMESTAMP_N:
+                return "current_timestamp";
+            case SVFOP_LOCALTIME:
+            case SVFOP_LOCALTIME_N:
+                return "localtime";
+            case SVFOP_LOCALTIMESTAMP:
+            case SVFOP_LOCALTIMESTAMP_N:
+                return "localtimestamp";
+            case SVFOP_CURRENT_ROLE:
+                return "current_role";
+            case SVFOP_CURRENT_USER:
+                return "current_user";
+            case SVFOP_USER:
+                return "user";
+            case SVFOP_SESSION_USER:
+                return "session_user";
+            case SVFOP_CURRENT_CATALOG:
+                return "current_catalog";
+            default:
+                return "current_schema";
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------ GROUP BY
+
+    private GroupByClause groupBy(PgQuery.SelectStmt s) {
+        if (s.getGroupClauseCount() == 0) {
+            return null;
+        }
+        if (s.getGroupDistinct()) {
+            throw PgParsingException.unsupported("GROUP BY DISTINCT");
+        }
+        boolean anySets = s.getGroupClauseList().stream()
+                .anyMatch(n -> n.getNodeCase() == PgQuery.Node.NodeCase.GROUPING_SET);
+        if (!anySets) {
+            ArrayList<Expr> exprs = new ArrayList<>(st.exprs.buildAll(s.getGroupClauseList()));
+            return new GroupByClause(exprs, GroupByClause.GroupingType.GROUP_BY);
+        }
+        if (s.getGroupClauseCount() > 1) {
+            throw PgParsingException.unsupported("combining GROUP BY ROLLUP/CUBE/GROUPING SETS with other items");
+        }
+        PgQuery.GroupingSet gs = s.getGroupClause(0).getGroupingSet();
+        switch (gs.getKind()) {
+            case GROUPING_SET_ROLLUP:
+                return new GroupByClause(new ArrayList<>(groupingItems(gs)), GroupByClause.GroupingType.ROLLUP);
+            case GROUPING_SET_CUBE:
+                return new GroupByClause(new ArrayList<>(groupingItems(gs)), GroupByClause.GroupingType.CUBE);
+            case GROUPING_SET_SETS: {
+                List<ArrayList<Expr>> sets = new ArrayList<>();
+                for (PgQuery.Node n : gs.getContentList()) {
+                    if (n.getNodeCase() != PgQuery.Node.NodeCase.GROUPING_SET) {
+                        sets.add(new ArrayList<>(List.of(st.exprs.build(n))));
+                    } else {
+                        sets.add(new ArrayList<>(groupingItems(n.getGroupingSet())));
+                    }
+                }
+                return new GroupByClause(sets, GroupByClause.GroupingType.GROUPING_SETS);
+            }
+            default:
+                throw PgParsingException.unsupported("this GROUP BY form");
+        }
+    }
+
+    private List<Expr> groupingItems(PgQuery.GroupingSet gs) {
+        List<Expr> items = new ArrayList<>();
+        for (PgQuery.Node n : gs.getContentList()) {
+            if (n.getNodeCase() == PgQuery.Node.NodeCase.LIST) {
+                throw PgParsingException.unsupported("composite elements in ROLLUP/CUBE");
+            }
+            items.add(st.exprs.build(n));
+        }
+        return items;
+    }
+
+    // ------------------------------------------------------------------------------------------------ LIMIT
+
+    /**
+     * LIMIT and OFFSET. {@code LIMIT ALL} and {@code LIMIT NULL} are no limit; an OFFSET without a LIMIT gets the
+     * maximum limit, because StarRocks does not accept it alone.
+     */
+    LimitElement limit(PgQuery.SelectStmt s) {
+        if (s.getLimitOption() == PgQuery.LimitOption.LIMIT_OPTION_WITH_TIES) {
+            throw PgParsingException.unsupported("FETCH FIRST ... WITH TIES");
+        }
+        Expr limit = s.hasLimitCount() ? st.exprs.build(s.getLimitCount()) : null;
+        Expr offset = s.hasLimitOffset() ? st.exprs.build(s.getLimitOffset()) : null;
+        if (limit instanceof com.starrocks.sql.ast.expression.NullLiteral) {
+            limit = null;
+        }
+        if (offset instanceof com.starrocks.sql.ast.expression.NullLiteral) {
+            offset = null;
+        }
+        limit = foldCast(limit);
+        offset = foldCast(offset);
+        if (limit == null && offset == null) {
+            return null;
+        }
+        if ((limit == null || limit instanceof LiteralExpr) && (offset == null || offset instanceof LiteralExpr)) {
+            long lim = limit == null ? Long.MAX_VALUE / 2 : ((LiteralExpr) limit).getLongValue();
+            long off = offset == null ? 0 : ((LiteralExpr) offset).getLongValue();
+            return new LimitElement(off, lim);
+        }
+        return new LimitElement(offset == null ? new IntLiteral(0) : offset,
+                limit == null ? new IntLiteral(Long.MAX_VALUE / 2) : limit, NodePosition.ZERO);
+    }
+
+    /** {@code LIMIT '5'::int4}, which is how a bound parameter arrives, is {@code LIMIT 5}. */
+    private static Expr foldCast(Expr e) {
+        if (e instanceof com.starrocks.sql.ast.expression.CastExpr c && c.getChild(0) instanceof StringLiteral s) {
+            try {
+                return new IntLiteral(Long.parseLong(s.getValue().trim()));
+            } catch (NumberFormatException ex) {
+                return e;
+            }
+        }
+        return e;
+    }
+
+    // ------------------------------------------------------------------------------------------------ CTEs
+
+    List<CTERelation> ctes(PgQuery.WithClause with) {
+        List<CTERelation> result = new ArrayList<>();
+        for (PgQuery.Node n : with.getCtesList()) {
+            PgQuery.CommonTableExpr cte = n.getCommonTableExpr();
+            if (cte.getCtequery().getNodeCase() != PgQuery.Node.NodeCase.SELECT_STMT) {
+                throw PgParsingException.unsupported("data-modifying statements in WITH");
+            }
+            if (cte.hasSearchClause() || cte.hasCycleClause()) {
+                throw PgParsingException.unsupported("SEARCH/CYCLE in WITH");
+            }
+            QueryRelation rel = relation(cte.getCtequery().getSelectStmt());
+            CTERelation.CTEMaterializationHint hint = CTERelation.CTEMaterializationHint.NONE;
+            if (cte.getCtematerialized() == PgQuery.CTEMaterialize.CTEMaterializeAlways) {
+                hint = CTERelation.CTEMaterializationHint.MATERIALIZED;
+            } else if (cte.getCtematerialized() == PgQuery.CTEMaterialize.CTEMaterializeNever) {
+                hint = CTERelation.CTEMaterializationHint.NOT_MATERIALIZED;
+            }
+            List<String> columns = cte.getAliascolnamesCount() == 0 ? null
+                    : PgExprBuilder.names(cte.getAliascolnamesList());
+            result.add(new CTERelation(RelationId.of(rel).hashCode(), cte.getCtename(), columns,
+                    new QueryStatement(rel), false, true, rel.getPos(), hint));
+        }
+        return result;
+    }
+
+    // ------------------------------------------------------------------------------------------------ FROM
+
+    /** The relations of a FROM list; an empty list is a one-row relation. Comma-separated items are cross joins. */
+    Relation from(List<PgQuery.Node> items) {
+        if (items.isEmpty()) {
+            return ValuesRelation.newDualRelation();
+        }
+        Relation result = relation(items.get(0));
+        for (int i = 1; i < items.size(); i++) {
+            Relation next = relation(items.get(i));
+            result = new JoinRelation(null, result, next, null, isLateral(items.get(i)));
+        }
+        return normalizeStandaloneFunction(result);
+    }
+
+    private static boolean isLateral(PgQuery.Node n) {
+        return (n.getNodeCase() == PgQuery.Node.NodeCase.RANGE_SUBSELECT && n.getRangeSubselect().getLateral())
+                || (n.getNodeCase() == PgQuery.Node.NodeCase.RANGE_FUNCTION && n.getRangeFunction().getLateral());
+    }
+
+    /** One item of a FROM list, as a relation of its own (UPDATE ... FROM and DELETE ... USING keep them apart). */
+    Relation fromItem(PgQuery.Node n) {
+        return normalizeStandaloneFunction(relation(n));
+    }
+
+    private Relation relation(PgQuery.Node n) {
+        switch (n.getNodeCase()) {
+            case RANGE_VAR:
+                return tableRelation(n.getRangeVar());
+            case JOIN_EXPR:
+                return join(n.getJoinExpr());
+            case RANGE_SUBSELECT:
+                return subselect(n.getRangeSubselect());
+            case RANGE_FUNCTION:
+                return rangeFunction(n.getRangeFunction());
+            default:
+                throw PgParsingException.unsupported("the FROM item " + PgStatementNames.of(n));
+        }
+    }
+
+    private Relation join(PgQuery.JoinExpr j) {
+        if (j.getIsNatural()) {
+            throw PgParsingException.unsupported("NATURAL JOIN");
+        }
+        Relation left = normalizeStandaloneFunction(relation(j.getLarg()));
+        Relation right = relation(j.getRarg());
+        JoinOperator op;
+        switch (j.getJointype()) {
+            case JOIN_LEFT:
+                op = JoinOperator.LEFT_OUTER_JOIN;
+                break;
+            case JOIN_RIGHT:
+                op = JoinOperator.RIGHT_OUTER_JOIN;
+                break;
+            case JOIN_FULL:
+                op = JoinOperator.FULL_OUTER_JOIN;
+                break;
+            default:
+                op = j.hasQuals() || j.getUsingClauseCount() > 0 ? JoinOperator.INNER_JOIN : JoinOperator.CROSS_JOIN;
+        }
+        Expr on = j.hasQuals() ? st.exprs.build(j.getQuals()) : null;
+        JoinRelation join = new JoinRelation(op, left, right, on, isLateral(j.getRarg()));
+        if (j.getUsingClauseCount() > 0) {
+            join.setUsingColNames(PgExprBuilder.names(j.getUsingClauseList()));
+        }
+        if (j.hasAlias()) {
+            join.setAlias(new TableName(null, j.getAlias().getAliasname()));
+        }
+        return join;
+    }
+
+    private Relation subselect(PgQuery.RangeSubselect r) {
+        if (r.getSubquery().getNodeCase() != PgQuery.Node.NodeCase.SELECT_STMT) {
+            throw PgParsingException.unsupported("this subquery");
+        }
+        QueryRelation rel = relation(r.getSubquery().getSelectStmt());
+        SubqueryRelation sub = new SubqueryRelation(new QueryStatement(rel));
+        if (r.hasAlias() && !r.getAlias().getAliasname().isEmpty()) {
+            sub.setAlias(new TableName(null, r.getAlias().getAliasname()));
+        } else {
+            sub.setAlias(new TableName(null, null));
+        }
+        if (r.hasAlias() && r.getAlias().getColnamesCount() > 0) {
+            List<String> columns = PgExprBuilder.names(r.getAlias().getColnamesList());
+            sub.setColumnOutputNames(columns);
+            if (rel instanceof ValuesRelation) {
+                // otherwise the optimizer loses the names of a values relation
+                rel.setColumnOutputNames(columns);
+            }
+        }
+        return sub;
+    }
+
+    private Relation rangeFunction(PgQuery.RangeFunction r) {
+        if (r.getOrdinality()) {
+            throw PgParsingException.unsupported("WITH ORDINALITY");
+        }
+        if (r.getIsRowsfrom() || r.getFunctionsCount() != 1) {
+            throw PgParsingException.unsupported("ROWS FROM");
+        }
+        PgQuery.Node call = r.getFunctions(0).getList().getItems(0);
+        if (call.getNodeCase() != PgQuery.Node.NodeCase.FUNC_CALL) {
+            throw PgParsingException.unsupported("this function in FROM");
+        }
+        Expr fn = st.exprs.build(call);
+        if (!(fn instanceof FunctionCallExpr)) {
+            throw PgParsingException.unsupported("this function in FROM");
+        }
+        TableFunctionRelation rel = new TableFunctionRelation((FunctionCallExpr) fn);
+        if (r.hasAlias()) {
+            rel.setAlias(new TableName(null, r.getAlias().getAliasname()));
+            if (r.getAlias().getColnamesCount() > 0) {
+                rel.setColumnOutputNames(PgExprBuilder.names(r.getAlias().getColnamesList()));
+            }
+        } else {
+            rel.setAlias(new TableName(null, PgFunctions.lastName(call.getFuncCall())));
+        }
+        return rel;
+    }
+
+    /** StarRocks takes a table function only on the right of a lateral join; a lone one gets a one-row input. */
+    private static Relation normalizeStandaloneFunction(Relation relation) {
+        if (relation instanceof TableFunctionRelation fn) {
+            NormalizedTableFunctionRelation normalized = new NormalizedTableFunctionRelation(fn);
+            normalized.setAlias(fn.getResolveTableName());
+            return normalized;
+        }
+        return relation;
+    }
+
+    // ------------------------------------------------------------------------------------------------ names
+
+    private Relation tableRelation(PgQuery.RangeVar rv) {
+        String catalog = rv.getCatalogname();
+        String schema = rv.getSchemaname();
+        String name = rv.getRelname();
+        String alias = rv.hasAlias() ? rv.getAlias().getAliasname() : null;
+        List<String> aliasColumns = rv.hasAlias() && rv.getAlias().getColnamesCount() > 0
+                ? PgExprBuilder.names(rv.getAlias().getColnamesList()) : null;
+
+        boolean qualifiedCatalog = schema.equalsIgnoreCase(PG_CATALOG) || schema.equalsIgnoreCase(INFORMATION_SCHEMA);
+        boolean unqualifiedCatalog = schema.isEmpty() && catalog.isEmpty() && name.startsWith("pg_");
+        if (qualifiedCatalog || unqualifiedCatalog) {
+            Optional<Relation> resolved = providerRelation(qualifiedCatalog ? schema.toLowerCase(Locale.ROOT) : PG_CATALOG,
+                    name, alias == null ? name : alias);
+            if (resolved.isPresent()) {
+                Relation r = resolved.get();
+                if (r instanceof QueryRelation qr) {
+                    r = new SubqueryRelation(new QueryStatement(qr));
+                }
+                r.setAlias(new TableName(null, alias == null ? name : alias));
+                if (aliasColumns != null) {
+                    r.setColumnOutputNames(aliasColumns);
+                }
+                return r;
+            }
+        }
+        TableName tableName;
+        if (!catalog.isEmpty()) {
+            tableName = new TableName(catalog, schema, name);
+        } else if (!schema.isEmpty()) {
+            tableName = new TableName(null, schema, name);
+        } else {
+            tableName = new TableName(null, null, name);
+        }
+        TableRelation table = new TableRelation(tableName);
+        if (alias != null) {
+            table.setAlias(new TableName(null, alias));
+            if (aliasColumns != null) {
+                table.setColumnOutputNames(aliasColumns);
+            }
+        }
+        return table;
+    }
+
+    private Optional<Relation> providerRelation(String schema, String name, String relationAlias) {
+        Optional<PgCatalogProvider> provider = PgServices.catalog();
+        if (provider.isEmpty()) {
+            return Optional.empty();
+        }
+        return provider.get().resolveRelation(QualifiedName.of(List.of(schema, name)), st.session,
+                hintsFor(relationAlias, name));
+    }
+
+    // ------------------------------------------------------------------------------------------------ hints
+
+    private PgCatalogHints hintsFor(String relationAlias, String relationName) {
+        Map<String, Object> hints = new LinkedHashMap<>();
+        for (Equality e : equalities) {
+            boolean applies = e.qualifier() == null
+                    ? fromTableCount == 1
+                    : e.qualifier().equals(relationAlias) || e.qualifier().equals(relationName);
+            if (applies) {
+                hints.putIfAbsent(e.column(), e.value());
+            }
+        }
+        return PgCatalogHints.of(hints);
+    }
+
+    private static int countTables(List<PgQuery.Node> items) {
+        int count = 0;
+        for (PgQuery.Node n : items) {
+            switch (n.getNodeCase()) {
+                case JOIN_EXPR:
+                    count += countTables(List.of(n.getJoinExpr().getLarg(), n.getJoinExpr().getRarg()));
+                    break;
+                default:
+                    count++;
+            }
+        }
+        return count;
+    }
+
+    /** The {@code column = literal} conjuncts of a WHERE clause. */
+    private static List<Equality> collectEqualities(PgQuery.Node where) {
+        List<Equality> result = new ArrayList<>();
+        collect(where, result);
+        return result;
+    }
+
+    private static void collect(PgQuery.Node n, List<Equality> out) {
+        if (n.getNodeCase() == PgQuery.Node.NodeCase.BOOL_EXPR && n.getBoolExpr().getBoolop() == PgQuery.BoolExprType.AND_EXPR) {
+            n.getBoolExpr().getArgsList().forEach(a -> collect(a, out));
+            return;
+        }
+        if (n.getNodeCase() != PgQuery.Node.NodeCase.A_EXPR) {
+            return;
+        }
+        PgQuery.A_Expr e = n.getAExpr();
+        if (e.getKind() != PgQuery.A_Expr_Kind.AEXPR_OP || !PgExprBuilder.operatorName(e).equals("=")) {
+            return;
+        }
+        PgQuery.Node column = e.getLexpr();
+        PgQuery.Node constant = e.getRexpr();
+        if (column.getNodeCase() != PgQuery.Node.NodeCase.COLUMN_REF) {
+            PgQuery.Node t = column;
+            column = constant;
+            constant = t;
+        }
+        if (column.getNodeCase() != PgQuery.Node.NodeCase.COLUMN_REF || constant.getNodeCase() != PgQuery.Node.NodeCase.A_CONST
+                || constant.getAConst().getIsnull()) {
+            return;
+        }
+        List<String> parts = PgExprBuilder.names(column.getColumnRef().getFieldsList());
+        if (parts.get(parts.size() - 1).equals("*")) {
+            return;
+        }
+        Object value = literalValue(constant.getAConst());
+        if (value == null) {
+            return;
+        }
+        out.add(new Equality(parts.size() > 1 ? parts.get(parts.size() - 2) : null,
+                parts.get(parts.size() - 1).toLowerCase(Locale.ROOT), value));
+    }
+
+    private static Object literalValue(PgQuery.A_Const c) {
+        switch (c.getValCase()) {
+            case IVAL:
+                return (long) c.getIval().getIval();
+            case FVAL:
+                String f = c.getFval().getFval();
+                try {
+                    return f.matches("-?\\d+") ? (Object) Long.parseLong(f) : (Object) Double.parseDouble(f);
+                } catch (NumberFormatException e) {
+                    return null;
+                }
+            case BOOLVAL:
+                return c.getBoolval().getBoolval();
+            case SVAL:
+                return c.getSval().getSval();
+            default:
+                return null;
+        }
+    }
+}
