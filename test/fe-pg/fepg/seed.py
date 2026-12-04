@@ -5,6 +5,7 @@ Tables live in database/schema `fepg_seed` so every query can use qualified name
   orders(id, customer_id, amount, qty, ratio, status, ts, flag)
   items(order_id, line_no, sku, price, qty)
   nums(id, v, s)                       NULL-heavy, for NULL ordering and window functions
+  docs(id, body_text, body)            JSON documents as text and as JSON, for the JSON functions
 and `fepg_smoke.t(id, name, v)` for the client smoke tests.
 """
 import datetime as dt
@@ -16,6 +17,23 @@ SMOKE_DB = "fepg_smoke"
 CITIES = ["Boston", "Austin", "Berlin", "Tokyo", "Lima", None]
 SEGMENTS = ["retail", "wholesale", "online"]
 STATUSES = ["new", "paid", "shipped", "returned"]
+
+
+DOC_BODIES = [
+    '{"name":"alpha","n":1,"price":"12.50","ok":true,"when":"2024-01-02","ts":"2024-01-02 03:04:05",'
+    '"tags":["a","b"],"nested":{"l1":{"l2":{"l3":"deep"}}},"items":[{"id":1,"name":"x"},{"id":2,"name":"y"}]}',
+    '{"name":"beta","n":2,"price":"7","ok":false,"tags":[],"items":[],"obj":{}}',
+    '{"name":null,"n":null,"items":null}',
+    None,
+    '{"a b":1,"it\'s":2,"d.e":4,"\u00e9":5,"UPPER":6,"Mixed":7}',
+    '[1,2,3,"x",null,{"k":"v"}]',
+    '{"Dim A":"1","dim_b":"2.5","Nested":[{"Key":"A","Val":"10"},{"Key":"B","Val":"20.5"}]}',
+    '5',
+]
+
+
+def _docs():
+    return [(i + 1, b, b) for i, b in enumerate(DOC_BODIES)]
 
 
 def _rows():
@@ -42,7 +60,7 @@ def _rows():
             items.append((o, ln, f"sku-{rnd.randint(1, 30):03d}", round(rnd.uniform(0.5, 120), 2), rnd.randint(1, 5)))
     nums = [(i, None if i % 4 == 0 else (i * 7) % 11, None if i % 6 == 0 else chr(ord("a") + i % 5) * (1 + i % 3))
             for i in range(1, 25)]
-    return {"customers": customers, "orders": orders, "items": items, "nums": nums}
+    return {"customers": customers, "orders": orders, "items": items, "nums": nums, "docs": _docs()}
 
 
 ROWS = _rows()
@@ -59,6 +77,7 @@ SCHEMA = {
     "items": [("order_id", "INT", "integer"), ("line_no", "INT", "integer"), ("sku", "VARCHAR(16)", "varchar(16)"),
               ("price", "DECIMAL(10,2)", "numeric(10,2)"), ("qty", "INT", "integer")],
     "nums": [("id", "INT", "integer"), ("v", "INT", "integer"), ("s", "VARCHAR(8)", "varchar(8)")],
+    "docs": [("id", "INT", "integer"), ("body_text", "VARCHAR(2048)", "text"), ("body", "JSON", "jsonb")],
 }
 SMOKE_SCHEMA = {"t": [("id", "INT", "integer"), ("name", "VARCHAR(32)", "varchar(32)"), ("v", "DECIMAL(10,2)", "numeric(10,2)")]}
 

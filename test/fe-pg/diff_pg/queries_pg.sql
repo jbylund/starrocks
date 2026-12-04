@@ -264,3 +264,305 @@ SELECT 1 / 0;
 -- needs: M2
 SELECT * FROM fepg_seed.nope;
 
+
+-- JSON functions (round 6)
+
+-- name: json_arrow_text
+-- ordered
+-- needs: M3
+SELECT id, body ->> 'name', body -> 'n', body ->> 'n' FROM fepg_seed.docs WHERE id IN (1,2,3,4) ORDER BY id;
+
+-- name: json_text_cast
+-- ordered
+-- needs: M3
+SELECT id, (body_text::jsonb) ->> 'name', body_text::json ->> 'n' FROM fepg_seed.docs WHERE id IN (1,2,3,4) ORDER BY id;
+
+-- name: json_arrow_nested
+-- ordered
+-- needs: M3
+SELECT body -> 'nested' -> 'l1' -> 'l2' ->> 'l3', body #>> '{nested,l1,l2,l3}', body #> '{nested,l1}' FROM fepg_seed.docs WHERE id = 1;
+
+-- name: json_arrow_index
+-- ordered
+-- needs: M3
+SELECT body -> 'tags' ->> 0, body -> 'tags' ->> 1, body -> 'tags' ->> 5, body -> 'tags' -> -1, body -> 'tags' ->> -2 FROM fepg_seed.docs WHERE id IN (1,2) ORDER BY id;
+
+-- name: json_array_toplevel_index
+-- ordered
+-- needs: M3
+SELECT body -> 0, body ->> 3, body -> 4, body ->> 4, body -> 5 -> 'k', body -> -1 -> 'k' FROM fepg_seed.docs WHERE id = 6;
+
+-- name: json_path_array_index
+-- ordered
+-- needs: M3
+SELECT body #>> '{items,1,name}', body #> '{items,0}', body #>> '{items,-1,name}' FROM fepg_seed.docs WHERE id = 1;
+
+-- name: json_extract_path
+-- ordered
+-- needs: M3
+SELECT jsonb_extract_path(body, 'nested', 'l1', 'l2', 'l3'), jsonb_extract_path_text(body, 'items', '0', 'name'), json_extract_path_text(body::json, 'name') FROM fepg_seed.docs WHERE id = 1;
+
+-- name: json_odd_keys
+-- ordered
+-- needs: M3
+SELECT body ->> 'a b', body ->> 'it''s', body ->> 'd.e', body ->> 'é', body ->> 'UPPER', body ->> 'upper', body ->> 'Mixed' FROM fepg_seed.docs WHERE id = 5;
+
+-- name: json_dim_bag_keys
+-- ordered
+-- needs: M3
+SELECT body ->> 'Dim A', body ->> 'dim_b', (body ->> 'dim_b')::numeric + 1 FROM fepg_seed.docs WHERE id = 7;
+
+-- name: json_cast_extracted
+-- ordered
+-- needs: M3
+SELECT (body ->> 'n')::int, (body ->> 'n')::bigint, (body ->> 'price')::numeric, (body ->> 'price')::numeric(10,2) + 1, (body ->> 'ok')::boolean, (body ->> 'when')::date, (body ->> 'ts')::timestamp FROM fepg_seed.docs WHERE id = 1;
+
+-- name: json_string_vs_null
+-- ordered
+-- needs: M3
+SELECT id, body ->> 'name' IS NULL, body ->> 'missing' IS NULL, body -> 'missing' IS NULL FROM fepg_seed.docs WHERE id IN (1,2,3) ORDER BY id;
+
+-- name: json_sql_null_doc
+-- ordered
+-- needs: M3
+SELECT id, body ->> 'name', body -> 'name', body #>> '{a,b}' FROM fepg_seed.docs WHERE id = 4;
+
+-- name: json_where_filter
+-- ordered
+-- needs: M3
+SELECT id FROM fepg_seed.docs WHERE body ->> 'name' = 'beta' OR (body ->> 'n')::int = 1 ORDER BY id;
+
+-- name: json_missing_path
+-- ordered
+-- needs: M3
+SELECT body -> 'nope' -> 'x', body #>> '{nested,zz}', body ->> 'tags' FROM fepg_seed.docs WHERE id = 1;
+
+-- name: json_scalar_doc
+-- ordered
+-- needs: M3
+SELECT body ->> 'x', body ->> 'y' FROM fepg_seed.docs WHERE id = 8;
+
+-- name: json_to_record_literal
+-- ordered
+-- needs: M3
+SELECT * FROM jsonb_to_record('{"a":1,"b":"x y","c":2.5,"d":true,"e":"2024-03-04","f":"2024-03-04 05:06:07"}'::jsonb) AS t(a int, b text, c numeric(5,2), d boolean, e date, f timestamp);
+
+-- name: json_to_record_missing_and_case
+-- ordered
+-- needs: M3
+SELECT * FROM jsonb_to_record('{"A":1,"b":null}'::jsonb) AS t(a int, b text, c int);
+
+-- name: json_to_record_string_number
+-- ordered
+-- needs: M3
+SELECT * FROM jsonb_to_record('{"a":"2","b":3}'::jsonb) AS t(a int, b text);
+
+-- name: json_to_record_nested_types
+-- ordered
+-- needs: M3
+SELECT a, j, o FROM jsonb_to_record('{"a":1,"j":{"x":[1,2]},"o":[1,2]}'::jsonb) AS t(a int, j jsonb, o jsonb);
+
+-- name: json_to_record_lateral
+-- ordered
+-- needs: M3
+SELECT d.id, t."Dim A", t.dim_b::numeric FROM fepg_seed.docs d CROSS JOIN LATERAL jsonb_to_record(d.body) AS t("Dim A" int, dim_b text) WHERE d.id IN (1,2,7) ORDER BY d.id;
+
+-- name: json_to_record_from_text_col
+-- ordered
+-- needs: M3
+SELECT d.id, t.name, t.n FROM fepg_seed.docs d, jsonb_to_record(d.body_text::jsonb) AS t(name text, n int) WHERE d.id IN (1,2,3) ORDER BY d.id;
+
+-- name: json_to_record_select_fields
+-- ordered
+-- needs: M3
+SELECT d.id, t.name || '!' AS shouted, t.n * 2 AS twice FROM fepg_seed.docs d, json_to_record(d.body::json) AS t(name text, n int) WHERE d.id <= 3 ORDER BY d.id;
+
+-- name: json_to_recordset_literal
+-- ordered
+-- needs: M3
+SELECT * FROM jsonb_to_recordset('[{"id":1,"name":"a"},{"id":2},{"name":"c","id":3}]'::jsonb) AS t(id int, name text) ORDER BY id;
+
+-- name: json_to_recordset_lateral
+-- ordered
+-- needs: M3
+SELECT d.id, t.id AS item_id, t.name FROM fepg_seed.docs d CROSS JOIN LATERAL jsonb_to_recordset(d.body -> 'items') AS t(id int, name text) WHERE d.id IN (1,2,4) ORDER BY d.id, t.id;
+
+-- name: json_to_recordset_implicit_lateral
+-- ordered
+-- needs: M3
+SELECT d.id, t."Key", t."Val"::numeric AS val FROM fepg_seed.docs d, jsonb_to_recordset(d.body -> 'Nested') AS t("Key" text, "Val" text) ORDER BY d.id, t."Key";
+
+-- name: json_to_recordset_aggregate
+-- ordered
+-- needs: M3
+SELECT d.id, SUM(t."Val"::numeric), COUNT(*) FROM fepg_seed.docs d, jsonb_to_recordset(d.body -> 'Nested') AS t("Key" text, "Val" text) GROUP BY d.id ORDER BY d.id;
+
+-- name: json_to_recordset_empty_and_null
+-- ordered
+-- needs: M3
+SELECT d.id, COUNT(t.id) FROM fepg_seed.docs d LEFT JOIN LATERAL jsonb_to_recordset(d.body -> 'items') AS t(id int) ON true WHERE d.id IN (1,2,4) GROUP BY d.id ORDER BY d.id;
+
+-- name: json_array_elements_from
+-- needs: M3
+SELECT * FROM jsonb_array_elements('[1,"a",null,{"k":2},[3]]'::jsonb);
+
+-- name: json_array_elements_text
+-- needs: M3
+SELECT * FROM jsonb_array_elements_text('[1,"a",null,{"k":2},true]'::jsonb);
+
+-- name: json_array_elements_alias
+-- needs: M3
+SELECT e, e::text FROM jsonb_array_elements('[1,2]'::jsonb) AS e;
+
+-- name: json_array_elements_colalias
+-- needs: M3
+SELECT v FROM jsonb_array_elements('[1,2]'::jsonb) AS t(v);
+
+-- name: json_array_elements_lateral
+-- ordered
+-- needs: M3
+SELECT d.id, e ->> 'name' AS name, e ->> 'id' AS item FROM fepg_seed.docs d CROSS JOIN LATERAL jsonb_array_elements(d.body -> 'items') AS e WHERE d.id IN (1,2,4) ORDER BY d.id, 3;
+
+-- name: json_array_elements_implicit_lateral
+-- ordered
+-- needs: M3
+SELECT d.id, e.value ->> 'name' FROM fepg_seed.docs d, jsonb_array_elements(d.body -> 'items') AS e WHERE d.id IN (1,2,4) ORDER BY d.id, 2;
+
+-- name: json_array_elements_ordinality
+-- ordered
+-- needs: M3
+SELECT d.id, e.value ->> 'name', e.ord FROM fepg_seed.docs d, jsonb_array_elements(d.body -> 'items') WITH ORDINALITY AS e(value, ord) WHERE d.id IN (1,2,4) ORDER BY d.id, e.ord;
+
+-- name: json_array_elements_text_lateral
+-- ordered
+-- needs: M3
+SELECT d.id, t FROM fepg_seed.docs d CROSS JOIN LATERAL jsonb_array_elements_text(d.body -> 'tags') AS t WHERE d.id = 1 ORDER BY t;
+
+-- name: json_array_elements_select_list
+-- needs: M3
+SELECT jsonb_array_elements('[1,2,3]'::jsonb);
+
+-- name: json_array_elements_count
+-- ordered
+-- needs: M3
+SELECT d.id, COUNT(*) FROM fepg_seed.docs d, jsonb_array_elements(d.body -> 'items') e WHERE d.id IN (1,2,4) GROUP BY d.id ORDER BY d.id;
+
+-- name: json_array_length
+-- ordered
+-- needs: M3
+SELECT id, jsonb_array_length(body -> 'items'), jsonb_array_length(body -> 'tags') FROM fepg_seed.docs WHERE id IN (1,2,4) ORDER BY id;
+
+-- name: json_array_length_toplevel
+-- ordered
+-- needs: M3
+SELECT jsonb_array_length(body), json_array_length(body_text::json) FROM fepg_seed.docs WHERE id = 6;
+
+-- name: json_each
+-- ordered
+-- needs: M3
+SELECT * FROM jsonb_each('{"a":1,"b":"x","c":null,"d":[1]}'::jsonb) ORDER BY key;
+
+-- name: json_each_text
+-- ordered
+-- needs: M3
+SELECT * FROM jsonb_each_text('{"a":1,"b":"x","c":null,"d":[1]}'::jsonb) ORDER BY key;
+
+-- name: json_each_lateral
+-- ordered
+-- needs: M3
+SELECT d.id, k, v FROM fepg_seed.docs d CROSS JOIN LATERAL jsonb_each_text(d.body) AS e(k, v) WHERE d.id = 7 ORDER BY length(k), k;
+
+-- name: json_object_keys
+-- ordered
+-- needs: M3
+SELECT jsonb_object_keys(body) AS k FROM fepg_seed.docs WHERE id = 1 ORDER BY k;
+
+-- name: json_object_keys_from
+-- ordered
+-- needs: M3
+SELECT * FROM jsonb_object_keys('{"z":1,"a":2}'::jsonb) AS k ORDER BY 1;
+
+-- name: json_typeof
+-- ordered
+-- needs: M3
+SELECT jsonb_typeof(body), jsonb_typeof(body -> 'n'), jsonb_typeof(body -> 'name'), jsonb_typeof(body -> 'tags'), jsonb_typeof(body -> 'ok'), jsonb_typeof(body -> 'missing') FROM fepg_seed.docs WHERE id = 1;
+
+-- name: json_typeof_null
+-- ordered
+-- needs: M3
+SELECT jsonb_typeof('null'::jsonb), jsonb_typeof(body), jsonb_typeof(body -> 'missing') FROM fepg_seed.docs WHERE id = 3;
+
+-- name: json_exists_key
+-- ordered
+-- needs: M3
+SELECT id, body ? 'name', body ? 'zzz', body ?| array['zzz','n'], body ?& array['name','n'], body ?& array['name','zzz'] FROM fepg_seed.docs WHERE id IN (1,2,3) ORDER BY id;
+
+-- name: json_exists_key_filter
+-- ordered
+-- needs: M3
+SELECT id FROM fepg_seed.docs WHERE body ? 'obj' ORDER BY id;
+
+-- name: json_contains_op
+-- ordered
+-- needs: M3
+SELECT id, body @> '{"n":1}'::jsonb, '{"n":1}'::jsonb <@ body, body @> '{"n":2}' FROM fepg_seed.docs WHERE id IN (1,2) ORDER BY id;
+
+-- name: json_contains_filter
+-- ordered
+-- needs: M3
+SELECT id FROM fepg_seed.docs WHERE body @> '{"ok":false}' ORDER BY id;
+
+-- name: array_contains_still_works
+-- ordered
+-- needs: M3
+SELECT ARRAY[1,2,3] @> ARRAY[2], ARRAY[1] <@ ARRAY[1,2];
+
+-- name: to_json_scalars
+-- ordered
+-- needs: M3
+SELECT to_jsonb(5), to_jsonb('x'::text), to_jsonb(true), to_jsonb(1.5::numeric), to_jsonb(NULL::int);
+
+-- name: json_agg_ordered
+-- ordered
+-- needs: M3
+SELECT jsonb_agg(id ORDER BY id DESC) FROM fepg_seed.docs WHERE id <= 4;
+
+-- name: json_agg_strings
+-- ordered
+-- needs: M3
+SELECT jsonb_agg(name ORDER BY name) FROM fepg_seed.customers WHERE id <= 4;
+
+-- name: json_agg_group
+-- ordered
+-- needs: M3
+SELECT segment, jsonb_agg(id ORDER BY id) FROM fepg_seed.customers WHERE id <= 9 GROUP BY segment ORDER BY segment;
+
+-- name: json_agg_empty
+-- ordered
+-- needs: M3
+SELECT jsonb_agg(id) FROM fepg_seed.customers WHERE id < 0;
+
+-- name: json_object_agg
+-- ordered
+-- needs: M3
+SELECT jsonb_object_agg(name, id) FROM fepg_seed.customers WHERE id <= 3;
+
+-- name: json_object_agg_group
+-- ordered
+-- needs: M3
+SELECT segment, jsonb_object_agg(id::text, name) FROM fepg_seed.customers WHERE id <= 6 GROUP BY segment ORDER BY segment;
+
+-- name: json_build_array
+-- ordered
+-- needs: M3
+SELECT jsonb_build_array(1, 'a', true), jsonb_build_object('k', 1, 'z', 'v');
+
+-- name: date_minus_date
+-- ordered
+-- needs: M3
+SELECT joined - DATE '2020-01-01', (joined - DATE '2020-01-01') + 1, DATE '2024-03-01' - DATE '2024-02-01' FROM fepg_seed.customers WHERE id <= 3 ORDER BY id;
+
+-- name: date_minus_date_aggregate
+-- ordered
+-- needs: M3
+SELECT MAX(joined) - MIN(joined) FROM fepg_seed.customers;

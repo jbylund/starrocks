@@ -151,6 +151,10 @@ final class PgFunctions {
             default:
                 break;
         }
+        Optional<Expr> json = PgJson.function(name, args);
+        if (json.isPresent()) {
+            return json.get();
+        }
         String renamed = RENAMES.get(name);
         if (renamed != null) {
             return call(renamed, args);
@@ -201,6 +205,10 @@ final class PgFunctions {
         List<Expr> args = eb.buildAll(f.getArgsList());
         boolean distinct = f.getAggDistinct();
         List<OrderByElement> order = eb.sortClause(f.getAggOrderList());
+        if (name.equals("json_agg") || name.equals("jsonb_agg") || name.equals("json_object_agg")
+                || name.equals("jsonb_object_agg")) {
+            return PgJson.aggregate(name, args, order, f.hasAggFilter() ? eb.build(f.getAggFilter()) : null);
+        }
         String target = name;
         if (name.equals("string_agg")) {
             // string_agg(x, sep) is group_concat(x SEPARATOR sep)

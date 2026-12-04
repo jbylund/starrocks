@@ -262,7 +262,34 @@ final class PgExprBuilder {
                 parts = List.of(alias, parts.get(2));
             }
         }
+        Expr record = recordColumn(parts);
+        if (record != null) {
+            return record;
+        }
         return new SlotRef(QualifiedName.of(parts));
+    }
+
+    /** A column of a record relation ({@code jsonb_to_record(...) AS t(a int)}): a read of its struct. */
+    private Expr recordColumn(List<String> parts) {
+        if (parts.size() == 1 && st.scalarAliases.containsKey(parts.get(0).toLowerCase(Locale.ROOT))) {
+            String alias = parts.get(0);
+            return new SlotRef(QualifiedName.of(List.of(alias, st.scalarAliases.get(alias.toLowerCase(Locale.ROOT)))));
+        }
+        if (st.records.isEmpty() || parts.size() > 2) {
+            return null;
+        }
+        String column = parts.get(parts.size() - 1);
+        if (parts.size() == 2) {
+            java.util.Map<String, Expr> fields = st.records.get(parts.get(0).toLowerCase(Locale.ROOT));
+            Expr read = fields == null ? null : fields.get(column);
+            return read == null ? null : read.clone();
+        }
+        for (java.util.Map<String, Expr> fields : st.records.values()) {
+            if (fields.containsKey(column)) {
+                return fields.get(column).clone();
+            }
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------------------------------------ operators
@@ -527,15 +554,20 @@ final class PgExprBuilder {
             case "!~*":
                 return not(new LikePredicate(LikePredicate.Operator.REGEXP, lower(left), lower(right)));
             case "@>":
-                return new FunctionCallExpr("array_contains_all", List.of(left, right));
             case "<@":
-                return new FunctionCallExpr("array_contains_all", List.of(right, left));
+                return containment(op.equals("@>") ? left : right, op.equals("@>") ? right : left);
+            case "#>":
+            case "#>>":
+            case "?":
+            case "?|":
+            case "?&":
+                return PgJson.operator(op, left, right).orElseThrow();
             case "&&":
                 return new FunctionCallExpr("arrays_overlap", List.of(left, right));
             case "->":
-                return jsonAccess("json_query", left, right);
+                return jsonAccess(false, left, right);
             case "->>":
-                return jsonAccess("get_json_string", left, right);
+                return jsonAccess(true, left, right);
             default:
                 throw PgParsingException.unsupported("the operator " + op);
         }
@@ -545,16 +577,24 @@ final class PgExprBuilder {
         return new FunctionCallExpr("lower", List.of(e));
     }
 
-    private static Expr jsonAccess(String function, Expr json, Expr key) {
-        String path;
-        if (key instanceof StringLiteral s) {
-            path = "$." + s.getValue();
-        } else if (key instanceof IntLiteral i) {
-            path = "$[" + i.getValue() + "]";
-        } else {
+    private static Expr jsonAccess(boolean text, Expr json, Expr key) {
+        Optional<List<PgJson.Step>> step = PgJson.singleStep(key);
+        if (step.isEmpty()) {
             throw PgParsingException.unsupported("a JSON path that is not a constant");
         }
-        return new FunctionCallExpr(function, List.of(json, new StringLiteral(path)));
+        return PgJson.extract(json, step.get(), text);
+    }
+
+    /** {@code @>}: array containment, or JSON containment once the type pass has found a JSON operand. */
+    private Expr containment(Expr container, Expr candidate) {
+        int index = st.containments.size();
+        FunctionCallExpr contains = new FunctionCallExpr("array_contains_all", new ArrayList<>(List.of(container,
+                candidate)));
+        st.containments.add(contains);
+        if (st.jsonContains.contains(index) || PgJson.isJson(container, candidate)) {
+            return PgJson.contains(container, candidate);
+        }
+        return contains;
     }
 
     private Expr unary(String op, Expr operand) {
@@ -601,7 +641,23 @@ final class PgExprBuilder {
             }
             throw PgParsingException.unsupported("this arithmetic on an interval");
         }
+        if (op == ArithmeticExpr.Operator.SUBTRACT && !isNumericLiteral(left) && !isNumericLiteral(right)) {
+            // two dates: PG gives the difference in days as an integer; the type pass tells which subtractions they are
+            int index = st.subtractions.size();
+            ArithmeticExpr difference = new ArithmeticExpr(op, left, right);
+            st.subtractions.add(difference);
+            if (st.dateDiffs.contains(index)) {
+                return new CastExpr(new TypeDef(IntegerType.INT), new FunctionCallExpr("datediff",
+                        new ArrayList<>(List.of(left.clone(), right.clone()))));
+            }
+            return difference;
+        }
         return new ArithmeticExpr(op, left, right);
+    }
+
+    private static boolean isNumericLiteral(Expr e) {
+        return e instanceof IntLiteral || e instanceof DecimalLiteral || e instanceof FloatLiteral
+                || e instanceof LargeIntLiteral;
     }
 
     /** Registers the division with the rewrite state; see {@link PgStatementBuilders}. */

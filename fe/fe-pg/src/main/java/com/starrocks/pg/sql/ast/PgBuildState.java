@@ -54,6 +54,19 @@ final class PgBuildState {
     final java.util.Map<Integer, com.starrocks.type.Type> arrayTypes = new java.util.HashMap<>();
     /** Aliases (lower case) of int2vector and oidvector columns, which PG subscripts from 0. */
     final java.util.Set<String> zeroBased = new HashSet<>();
+    /** The {@code @>} and {@code <@} built in this round, in build order: array containment until the types say JSON. */
+    final List<com.starrocks.sql.ast.expression.FunctionCallExpr> containments = new ArrayList<>();
+    /** Indexes of the containments whose operands are JSON. */
+    final Set<Integer> jsonContains = new HashSet<>();
+    /** The subtractions of two non-literal operands built in this round, in build order. */
+    final List<ArithmeticExpr> subtractions = new ArrayList<>();
+    /** Indexes of the subtractions of two dates: PG gives their difference in days as an integer. */
+    final Set<Integer> dateDiffs = new HashSet<>();
+    /** Record relations: alias (lower case) to the column name and the expression that reads it, in column order. */
+    final java.util.Map<String, java.util.Map<String, com.starrocks.sql.ast.expression.Expr>> records =
+            new java.util.LinkedHashMap<>();
+    /** Table aliases of single-column functions, which PG also lets stand for the column: alias to column name. */
+    final java.util.Map<String, String> scalarAliases = new java.util.HashMap<>();
     /** Counts the derived tables that the correlated-subquery rewrite adds. */
     int subqueryCount;
     /** The highest {@code $n} seen. */
@@ -80,6 +93,7 @@ final class PgBuildState {
     }
 
     boolean hasDivision() {
-        return !divisions.isEmpty() || !intCasts.isEmpty() || !arrayCompares.isEmpty();
+        return !divisions.isEmpty() || !intCasts.isEmpty() || !arrayCompares.isEmpty() || !containments.isEmpty()
+                || !subtractions.isEmpty();
     }
 }

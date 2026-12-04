@@ -30,7 +30,8 @@ select a @> b, a <@ b, a && b from t
 FROM `t`
 ----
 select a -> 'k', a ->> 'k', a #> '{k}', a #>> '{k}' from t
->>> ERROR 0A000 the operator #> is not supported
+>>> SELECT json_query(`a`, '$."k"') AS `?column?`, get_json_string(`a`, '$."k"') AS `?column?`, json_query(`a`, '$."k"') AS `?column?`, get_json_string(`a`, '$."k"') AS `?column?`
+FROM `t`
 ----
 select a / b from t
 >>> SELECT `a` / `b` AS `?column?`
