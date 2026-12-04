@@ -57,7 +57,7 @@ public class PgSqlScannerTest {
 
     @Test
     public void classifiesLocalStatements() throws Exception {
-        String[][] local = {{"SET application_name = 'x'", "SET"}, {"set time zone 'UTC'", "SET"}, {"RESET ALL", "RESET"},
+        String[][] local = { {"SET application_name = 'x'", "SET"}, {"set time zone 'UTC'", "SET"}, {"RESET ALL", "RESET"},
                 {"BEGIN", "BEGIN"}, {"begin transaction", "BEGIN"}, {"START TRANSACTION", "START TRANSACTION"},
                 {"COMMIT", "COMMIT"}, {"END", "COMMIT"}, {"ROLLBACK", "ROLLBACK"}, {"ABORT", "ROLLBACK"},
                 {"DISCARD ALL", "DISCARD ALL"}, {"DEALLOCATE p1", "DEALLOCATE"}, {"DEALLOCATE ALL", "DEALLOCATE ALL"},
@@ -82,7 +82,7 @@ public class PgSqlScannerTest {
 
     @Test
     public void commandTagsForExecutedStatements() throws Exception {
-        String[][] cases = {{"select 1", "SELECT 3"}, {"with x as (select 1) select * from x", "SELECT 3"},
+        String[][] cases = { {"select 1", "SELECT 3"}, {"with x as (select 1) select * from x", "SELECT 3"},
                 {"values (1)", "SELECT 3"}, {"insert into t values (1)", "INSERT 0 3"}, {"UPDATE t SET a=1", "UPDATE 3"},
                 {"delete from t", "DELETE 3"}, {"create table t (a int)", "CREATE TABLE"},
                 {"CREATE OR REPLACE VIEW v AS select 1", "CREATE VIEW"},

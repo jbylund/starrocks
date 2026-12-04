@@ -182,7 +182,7 @@ public class ResultTranslatorTest {
 
     @Test
     public void okPacketPerTagStyle() throws Exception {
-        String[][] cases = {{"UPDATE", "UPDATE 3"}, {"DELETE", "DELETE 3"}, {"CREATE TABLE", "CREATE TABLE"},
+        String[][] cases = { {"UPDATE", "UPDATE 3"}, {"DELETE", "DELETE 3"}, {"CREATE TABLE", "CREATE TABLE"},
                 {"SET", "SET"}};
         for (String[] c : cases) {
             sunk.reset();

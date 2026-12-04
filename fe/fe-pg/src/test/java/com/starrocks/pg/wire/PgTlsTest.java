@@ -49,7 +49,7 @@ public class PgTlsTest {
             public X509Certificate[] getAcceptedIssuers() {
                 return new X509Certificate[0];
             }
-        }}, null);
+        } }, null);
         SSLEngine server = tls.newEngine();
         SSLEngine client = clientCtx.createSSLEngine();
         client.setUseClientMode(true);
