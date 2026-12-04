@@ -516,7 +516,9 @@ public final class ResultTranslator {
 
     /** A STRING column that may be JSON, ARRAY, MAP, STRUCT or CHAR: the definition cannot tell. */
     private static boolean isAmbiguous(MysqlColumn m) {
-        return m.type == MYSQL_STRING && m.charset != CHARSET_BINARY && m.length != LARGEINT_LENGTH;
+        // DATETIME too: a catalog column declared timestamptz is a DATETIME to StarRocks (see PgDeclaredTypes)
+        return m.type == MYSQL_STRING && m.charset != CHARSET_BINARY && m.length != LARGEINT_LENGTH
+                || m.type == MYSQL_DATETIME;
     }
 
     private int formatOf(int i) {
@@ -614,6 +616,10 @@ public final class ResultTranslator {
             int n = (int) l;
             cur[0] = (long) start + n;
             int oid = c.column.type().oid();
+            if (oid == 2278) {   // void (pg_sleep): the value carries no information
+                o.int4(-1);
+                continue;
+            }
             if (c.format == 1) {
                 byte[] v;
                 try {

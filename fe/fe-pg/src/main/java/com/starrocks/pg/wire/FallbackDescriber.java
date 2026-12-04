@@ -21,6 +21,7 @@ import com.starrocks.pg.api.PgSqlException;
 import com.starrocks.pg.api.PgStatementDescriber;
 import com.starrocks.pg.api.PgType;
 import com.starrocks.pg.api.PgTypes;
+import com.starrocks.pg.catalog.PgDeclaredTypes;
 import com.starrocks.pg.compat.CompatAnalyzer;
 import com.starrocks.pg.compat.CompatSql;
 import com.starrocks.qe.ConnectContext;
@@ -77,7 +78,8 @@ public final class FallbackDescriber implements PgStatementDescriber {
             List<PgColumn> columns = new ArrayList<>(exprs.size());
             for (int i = 0; i < exprs.size(); i++) {
                 com.starrocks.type.Type type = exprs.get(i).getType();
-                columns.add(new PgColumn(names.get(i), PgTypes.forStarRocks(type), PgTypes.typmod(type), 0, (short) 0));
+                columns.add(new PgColumn(names.get(i), PgDeclaredTypes.describe(exprs.get(i)), PgTypes.typmod(type), 0,
+                        (short) 0));
             }
             return new PgDescription(params, columns);
         } catch (RuntimeException e) {
