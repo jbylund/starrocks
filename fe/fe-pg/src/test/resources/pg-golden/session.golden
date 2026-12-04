@@ -1,0 +1,11 @@
+set sql_dialect = 'mysql'
+>>> SET SESSION `sql_dialect` = 'mysql'
+----
+begin
+>>> BeginStmt
+----
+commit
+>>> CommitStmt
+----
+rollback
+>>> RollbackStmt

@@ -1,0 +1,82 @@
+create table t (id integer primary key, name varchar(64) not null, email text, age int default 18, active boolean default true, created_at timestamp default now(), score numeric(12, 2), payload json)
+>>> CREATE TABLE t (id INT NOT NULL, name VARCHAR(64) NOT NULL, email VARCHAR(1048576), age INT DEFAULT '18', active BOOLEAN DEFAULT '1', created_at DATETIME DEFAULT current_timestamp(), score DECIMAL64(12,2), payload JSON) PRIMARY_KEYS[id] DISTRIBUTED BY HASH
+----
+create table if not exists s.t (a bigint, b int, primary key (a, b))
+>>> CREATE TABLE IF NOT EXISTS s.t (a BIGINT NOT NULL, b INT NOT NULL) PRIMARY_KEYS[a, b] DISTRIBUTED BY HASH
+----
+create table t (a int, b text unique, c int check (c > 0), d int references u (id))
+>>> CREATE TABLE t (a INT, b VARCHAR(1048576), c INT, d INT)
+----
+create table t (a int)
+>>> CREATE TABLE t (a INT)
+----
+create temporary table t (a int)
+>>> ERROR 0A000 TEMPORARY tables is not supported
+----
+create table t as select a, b from u
+>>> CREATE TABLE `t` AS SELECT `a`, `b`
+FROM `u`
+----
+create table t (id serial primary key)
+>>> CREATE TABLE t (id BIGINT NOT NULL AUTO_INCREMENT) PRIMARY_KEYS[id] DISTRIBUTED BY HASH
+----
+create view v as select a from t
+>>> CREATE VIEW v AS [select a from t]
+SELECT `a`
+FROM `t`
+----
+create or replace view v (x) as select a from t
+>>> CREATE OR REPLACE VIEW v [x] AS [select a from t]
+SELECT `a`
+FROM `t`
+----
+create view s.v as select a from t where a > 1;
+>>> CREATE VIEW s.v AS [select a from t where a > 1]
+SELECT `a`
+FROM `t`
+WHERE `a` > 1
+----
+drop table t
+>>> DROP TABLE t
+----
+drop table if exists s.t
+>>> DROP TABLE IF EXISTS s.t
+----
+drop view v
+>>> DROP VIEW v
+----
+drop view if exists v
+>>> DROP VIEW IF EXISTS v
+----
+drop table a, b
+>>> ERROR 0A000 DROP of several objects in one statement is not supported
+----
+drop schema s
+>>> ERROR 0A000 DROP SCHEMA is not supported
+----
+alter table t add column c int
+>>> ERROR 0A000 ALTER TABLE is not supported
+----
+truncate t
+>>> ERROR 0A000 TRUNCATE is not supported
+----
+create index i on t (a)
+>>> ERROR 0A000 INDEX is not supported
+----
+savepoint a
+>>> ERROR 0A000 SAVEPOINT is not supported
+----
+listen c
+>>> ERROR 0A000 LISTEN is not supported
+----
+notify c
+>>> ERROR 0A000 NOTIFY is not supported
+----
+copy t from stdin
+>>> ERROR 0A000 COPY is not supported
+----
+select 1 from where
+>>> ERROR 42601 syntax error at or near "where"
+----
+show tables
+>>> ERROR 42601 SHOW tables is not a PostgreSQL setting; StarRocks SHOW statements are not available in this dialect

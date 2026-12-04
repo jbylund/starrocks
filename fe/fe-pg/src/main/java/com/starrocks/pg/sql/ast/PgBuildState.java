@@ -36,6 +36,8 @@ final class PgBuildState {
     final Set<Integer> intDivide;
     /** Every {@code /} built in this round, in build order. */
     final List<ArithmeticExpr> divisions = new ArrayList<>();
+    /** Expressions with a {@code $n} among their direct operands, for parameter type inference. */
+    final List<com.starrocks.sql.ast.expression.Expr> parameterParents = new ArrayList<>();
     /** The highest {@code $n} seen. */
     int maxParam;
 

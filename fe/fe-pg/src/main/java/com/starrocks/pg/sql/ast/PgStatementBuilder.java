@@ -229,8 +229,12 @@ final class PgStatementBuilder {
     }
 
     private ColumnDef column(PgQuery.ColumnDef c, Set<String> primaryKey) {
-        TypeDef type = new TypeDef(PgTypeMapper.toType(c.getTypeName()));
-        Boolean allowNull = c.getIsNotNull() ? Boolean.FALSE : null;
+        String typeName = PgTypeMapper.name(c.getTypeName());
+        boolean serial = typeName.equals("serial") || typeName.equals("bigserial") || typeName.equals("smallserial");
+        // a serial column is a BIGINT AUTO_INCREMENT: StarRocks allows auto increment on BIGINT only
+        TypeDef type = serial ? new TypeDef(com.starrocks.type.IntegerType.BIGINT)
+                : new TypeDef(PgTypeMapper.toType(c.getTypeName()));
+        Boolean allowNull = c.getIsNotNull() || serial ? Boolean.FALSE : null;
         ColumnDef.DefaultValueDef defaultValue = ColumnDef.DefaultValueDef.NOT_SET;
         if (c.hasRawDefault()) {
             defaultValue = defaultValue(c.getRawDefault());
@@ -259,12 +263,8 @@ final class PgStatementBuilder {
                     throw PgParsingException.unsupported("the column constraint " + con.getContype());
             }
         }
-        if (c.hasCollClause()) {
-            // collations are ignored
-            allowNull = allowNull;
-        }
-        return new ColumnDef(c.getColname(), type, null, false, null, null, allowNull, defaultValue, null, null, "",
-                NodePosition.ZERO);
+        return new ColumnDef(c.getColname(), type, null, false, null, null, allowNull, defaultValue,
+                serial ? Boolean.TRUE : null, null, "", NodePosition.ZERO);
     }
 
     private void tableConstraint(PgQuery.Constraint con, Set<String> primaryKey) {
@@ -376,6 +376,9 @@ final class PgStatementBuilder {
             throw PgParsingException.of("42601", "cannot locate the view query");
         }
         int start = new String(bytes, 0, startByte, StandardCharsets.UTF_8).length();
+        while (start < text.length() && Character.isWhitespace(text.charAt(start))) {
+            start++;
+        }
         int stop = text.length();
         while (stop > start && (Character.isWhitespace(text.charAt(stop - 1)) || text.charAt(stop - 1) == ';')) {
             stop--;

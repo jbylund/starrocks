@@ -125,6 +125,20 @@ final class PgExprBuilder {
     // ------------------------------------------------------------------------------------------------ dispatch
 
     Expr build(PgQuery.Node node) {
+        Expr e = buildNode(node);
+        if (e instanceof BinaryPredicate || e instanceof InPredicate || e instanceof BetweenPredicate
+                || e instanceof LikePredicate || e instanceof ArithmeticExpr) {
+            for (Expr child : e.getChildren()) {
+                if (child instanceof Parameter) {
+                    st.parameterParents.add(e);
+                    break;
+                }
+            }
+        }
+        return e;
+    }
+
+    private Expr buildNode(PgQuery.Node node) {
         switch (node.getNodeCase()) {
             case A_CONST:
                 return constant(node.getAConst());
@@ -491,12 +505,15 @@ final class PgExprBuilder {
         return new ArithmeticExpr(op, left, right);
     }
 
-    /** Registers the division with the rewrite state; see {@link PgDivisionRewriter}. */
+    /** Registers the division with the rewrite state; see {@link PgStatementBuilders}. */
     Expr divide(Expr left, Expr right) {
         if (left instanceof IntervalLiteral || right instanceof IntervalLiteral) {
             throw PgParsingException.unsupported("dividing by or into an interval");
         }
         ArithmeticExpr.Operator op = st.divideOperator();
+        if (left instanceof IntLiteral && right instanceof IntLiteral) {
+            op = ArithmeticExpr.Operator.INT_DIVIDE;
+        }
         ArithmeticExpr e = new ArithmeticExpr(op, left, right);
         st.divisions.add(e);
         return e;

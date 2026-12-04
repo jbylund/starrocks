@@ -93,6 +93,9 @@ public final class PgDialectParser implements SqlDialectParser {
                 }
                 throw PgParsingException.unsupported(s.text().split("\\s+", 2)[0].toUpperCase());
             }
+            case VARIABLE_SHOW_STMT:
+                throw PgParsingException.of("42601", "SHOW " + node.getVariableShowStmt().getName()
+                        + " is not a PostgreSQL setting; StarRocks SHOW statements are not available in this dialect");
             default:
                 break;
         }

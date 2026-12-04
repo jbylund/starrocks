@@ -47,13 +47,22 @@ public final class PgStatementBuilders {
      * @param sqlMode     the {@code sql_mode} of the session
      */
     public static StatementBase build(PgQuery.Node node, String text, PgSession session, long sqlMode) {
+        return buildWithParameters(node, text, session, sqlMode).statement();
+    }
+
+    /** A built statement, with what Describe needs to infer parameter types. */
+    public record Built(StatementBase statement, int maxParam, List<com.starrocks.sql.ast.expression.Expr> parameterParents) {
+    }
+
+    public static Built buildWithParameters(PgQuery.Node node, String text, PgSession session, long sqlMode) {
         Set<Integer> intDivide = new HashSet<>();
         PgBuildState state = new PgBuildState(session, sqlMode, intDivide);
         StatementBase statement = state.statements.build(node, text);
+        Built first = new Built(statement, state.maxParam, state.parameterParents);
         ConnectContext ctx = session.context();
         if (!state.hasDivision() || ctx == null || !(statement instanceof com.starrocks.sql.ast.QueryStatement
                 || statement instanceof com.starrocks.sql.ast.InsertStmt)) {
-            return statement;
+            return first;
         }
         for (int round = 0; round < MAX_ROUNDS; round++) {
             PgBuildState probe = new PgBuildState(session, sqlMode, new HashSet<>(intDivide));
@@ -78,9 +87,11 @@ public final class PgStatementBuilders {
             }
         }
         if (intDivide.isEmpty()) {
-            return statement;
+            return first;
         }
-        return new PgBuildState(session, sqlMode, intDivide).statements.build(node, text);
+        PgBuildState last = new PgBuildState(session, sqlMode, intDivide);
+        StatementBase rebuilt = last.statements.build(node, text);
+        return new Built(rebuilt, last.maxParam, last.parameterParents);
     }
 
     private static boolean isInteger(com.starrocks.sql.ast.expression.Expr e) {

@@ -1,0 +1,106 @@
+select 1
+>>> SELECT 1 AS `?column?`
+----
+select 1 as a, 'x' as b, 1.5, true, null
+>>> SELECT 1 AS `a`, 'x' AS `b`, 1.5 AS `?column?`, TRUE AS `?column?`, NULL AS `?column?`
+----
+select u.id, u.name from public.users u where u.age > 21 and u.name like 'a%' order by u.id desc limit 10 offset 5
+>>> SELECT `u`.`id`, `u`.`name`
+FROM `public`.`users` AS `u`
+WHERE (`u`.`age` > 21) AND (`u`.`name` LIKE 'a%') ORDER BY `u`.`id` DESC NULLS FIRST  LIMIT 5, 10
+----
+select id from users order by name nulls last
+>>> SELECT `id`
+FROM `users` ORDER BY `name` ASC NULLS LAST 
+----
+select "Id", Name from "Users"
+>>> SELECT `Id`, `name`
+FROM `Users`
+----
+select a, count(*) from t group by a having count(*) > 1 order by 2
+>>> SELECT `a`, count(*) AS `count`
+FROM `t`
+GROUP BY `a`
+HAVING (count(*)) > 1 ORDER BY 2 ASC NULLS LAST 
+----
+select distinct a, b from t
+>>> SELECT DISTINCT `a`, `b`
+FROM `t`
+----
+select * from a join b on a.id = b.id left join c using (id)
+>>> SELECT *
+FROM `a` INNER JOIN `b` ON `a`.`id` = `b`.`id` LEFT OUTER JOIN `c` USING (`id`)
+----
+select * from a cross join b
+>>> SELECT *
+FROM `a` CROSS JOIN `b` 
+----
+select * from (select 1 as x) s
+>>> SELECT *
+FROM (SELECT 1 AS `x`) `s`
+----
+with c as (select 1 as x) select * from c
+>>> WITH `c` AS (SELECT 1 AS `x`) SELECT *
+FROM `c`
+----
+select a from t1 union all select a from t2 union select a from t3
+>>> SELECT `a`
+FROM `t1` UNION ALL SELECT `a`
+FROM `t2` UNION SELECT `a`
+FROM `t3`
+----
+select a from t1 intersect select a from t2 except select a from t3
+>>> SELECT `a`
+FROM `t1` INTERSECT SELECT `a`
+FROM `t2` EXCEPT SELECT `a`
+FROM `t3`
+----
+values (1, 'a'), (2, 'b')
+>>> (VALUES(1, 'a'), (2, 'b'))
+----
+select * from generate_series(1, 3) g
+>>> SELECT *
+FROM TABLE(generate_series(1,3)) g
+----
+select a from t where a in (1, 2, 3) and b not in (select b from u) and c between 1 and 2
+>>> SELECT `a`
+FROM `t`
+WHERE ((`a` IN (1, 2, 3)) AND (NOT (`b` IN (((SELECT `b`
+FROM `u`)))))) AND (`c` BETWEEN 1 AND 2)
+----
+select exists (select 1 from t), (select max(a) from t)
+>>> SELECT EXISTS (SELECT 1 AS `?column?`
+FROM `t`) AS `exists`, (SELECT max(`a`) AS `max`
+FROM `t`) AS `max`
+----
+select case when a > 1 then 'x' else 'y' end, case a when 1 then 'o' end from t
+>>> SELECT CASE WHEN (`a` > 1) THEN 'x' ELSE 'y' END AS `case`, CASE `a` WHEN 1 THEN 'o' END AS `case`
+FROM `t`
+----
+select a from t where a is null or b is not null or c is distinct from d
+>>> SELECT `a`
+FROM `t`
+WHERE ((`a` IS NULL) OR (`b` IS NOT NULL)) OR (NOT (`c` <=> `d`))
+----
+select count(distinct a), sum(b) filter (where c > 0), string_agg(a, ',' order by a) from t
+>>> SELECT count(DISTINCT `a`) AS `count`, sum(if(`c` > 0, `b`, NULL)) AS `sum`, group_concat(`a` ORDER BY `a` ASC NULLS LAST SEPARATOR ',') AS `string_agg`
+FROM `t`
+----
+select a, row_number() over (partition by b order by c), sum(d) over (order by e rows between 1 preceding and current row) from t
+>>> SELECT `a`, row_number() OVER (PARTITION BY `b` ORDER BY `c` ASC NULLS LAST ) AS `row_number`, sum(`d`) OVER (ORDER BY `e` ASC NULLS LAST ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS `sum`
+FROM `t`
+----
+select * from t where a = $1 and b > $2
+>>> SELECT *
+FROM `t`
+WHERE (`a` = (?)) AND (`b` > (?))
+----
+select * from t limit '5'::int4 offset '2'::int4
+>>> SELECT *
+FROM `t` LIMIT 2, 5
+----
+select 1 /* c */ -- trailing
+>>> SELECT 1 AS `?column?`
+----
+select 1 from
+>>> ERROR 42601 syntax error at end of input

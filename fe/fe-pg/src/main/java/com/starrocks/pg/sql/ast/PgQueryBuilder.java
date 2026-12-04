@@ -46,6 +46,7 @@ import com.starrocks.sql.ast.expression.FunctionCallExpr;
 import com.starrocks.sql.ast.expression.IntLiteral;
 import com.starrocks.sql.ast.expression.LimitElement;
 import com.starrocks.sql.ast.expression.LiteralExpr;
+import com.starrocks.sql.ast.expression.StringLiteral;
 import com.starrocks.sql.parser.NodePosition;
 
 import java.util.ArrayList;
@@ -394,6 +395,8 @@ final class PgQueryBuilder {
         if (offset instanceof com.starrocks.sql.ast.expression.NullLiteral) {
             offset = null;
         }
+        limit = foldCast(limit);
+        offset = foldCast(offset);
         if (limit == null && offset == null) {
             return null;
         }
@@ -404,6 +407,18 @@ final class PgQueryBuilder {
         }
         return new LimitElement(offset == null ? new IntLiteral(0) : offset,
                 limit == null ? new IntLiteral(Long.MAX_VALUE) : limit, NodePosition.ZERO);
+    }
+
+    /** {@code LIMIT '5'::int4}, which is how a bound parameter arrives, is {@code LIMIT 5}. */
+    private static Expr foldCast(Expr e) {
+        if (e instanceof com.starrocks.sql.ast.expression.CastExpr c && c.getChild(0) instanceof StringLiteral s) {
+            try {
+                return new IntLiteral(Long.parseLong(s.getValue().trim()));
+            } catch (NumberFormatException ex) {
+                return e;
+            }
+        }
+        return e;
     }
 
     // ------------------------------------------------------------------------------------------------ CTEs
