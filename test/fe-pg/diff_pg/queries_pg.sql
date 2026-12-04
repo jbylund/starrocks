@@ -566,3 +566,169 @@ SELECT joined - DATE '2020-01-01', (joined - DATE '2020-01-01') + 1, DATE '2024-
 -- ordered
 -- needs: M3
 SELECT MAX(joined) - MIN(joined) FROM fepg_seed.customers;
+
+-- SQL/JSON (PG 16 and 17)
+
+-- name: sj_object
+-- ordered
+-- needs: M3
+SELECT JSON_OBJECT('a': 1, 'b': 'x', 'c': NULL), JSON_OBJECT('k' VALUE 2.5, 'n' VALUE true);
+
+-- name: sj_object_absent
+-- ordered
+-- needs: M3
+SELECT JSON_OBJECT('a': 1, 'c': NULL ABSENT ON NULL), JSON_OBJECT('a': NULL ABSENT ON NULL);
+
+-- name: sj_object_returning
+-- ordered
+-- needs: M3
+SELECT JSON_OBJECT('a': 1 RETURNING jsonb), JSON_OBJECT('a': 1 RETURNING json);
+
+-- name: sj_object_format_json
+-- ordered
+-- needs: M3
+SELECT JSON_OBJECT('a': '{"x":[1,2]}' FORMAT JSON, 'b': 'plain');
+
+-- name: sj_object_columns
+-- ordered
+-- needs: M3
+SELECT id, JSON_OBJECT('id': id, 'name': name, 'city': city) FROM fepg_seed.customers WHERE id <= 5 ORDER BY id;
+
+-- name: sj_object_absent_columns
+-- ordered
+-- needs: M3
+SELECT id, JSON_OBJECT('id': id, 'city': city ABSENT ON NULL) FROM fepg_seed.customers WHERE id <= 6 ORDER BY id;
+
+-- name: sj_array
+-- ordered
+-- needs: M3
+SELECT JSON_ARRAY(1, 'a', NULL, true), JSON_ARRAY(1, NULL NULL ON NULL), JSON_ARRAY();
+
+-- name: sj_array_returning
+-- ordered
+-- needs: M3
+SELECT JSON_ARRAY(1, 2 RETURNING jsonb), JSON_ARRAY('a' RETURNING json);
+
+-- name: sj_objectagg
+-- ordered
+-- needs: M3
+SELECT JSON_OBJECTAGG(name: id) FROM fepg_seed.customers WHERE id <= 3;
+
+-- name: sj_objectagg_absent
+-- ordered
+-- needs: M3
+SELECT JSON_OBJECTAGG(name VALUE city ABSENT ON NULL) FROM fepg_seed.customers WHERE id <= 6;
+
+-- name: sj_arrayagg
+-- ordered
+-- needs: M3
+SELECT JSON_ARRAYAGG(id ORDER BY id DESC) FROM fepg_seed.customers WHERE id <= 4;
+
+-- name: sj_arrayagg_null
+-- ordered
+-- needs: M3
+SELECT JSON_ARRAYAGG(city ORDER BY id), JSON_ARRAYAGG(city ORDER BY id ABSENT ON NULL) FROM fepg_seed.customers WHERE id <= 6;
+
+-- name: sj_arrayagg_group
+-- ordered
+-- needs: M3
+SELECT segment, JSON_ARRAYAGG(name ORDER BY name) FROM fepg_seed.customers WHERE id <= 9 GROUP BY segment ORDER BY segment;
+
+-- name: sj_is_json
+-- ordered
+-- needs: M3
+SELECT id, body_text IS JSON, body_text IS NOT JSON, body_text IS JSON OBJECT, body_text IS JSON ARRAY, body_text IS JSON SCALAR FROM fepg_seed.docs ORDER BY id;
+
+-- name: sj_is_json_text
+-- ordered
+-- needs: M3
+SELECT t, t IS JSON, t IS JSON OBJECT, t IS JSON ARRAY, t IS JSON SCALAR, t IS JSON VALUE FROM (VALUES ('{"a":1}'), ('[1,2]'), ('5'), ('"s"'), ('true'), ('null'), ('abc'), ('{bad'), ('[1,'), (''), ('1.5e3'), ('01')) AS v(t) ORDER BY length(t), ascii(t);
+
+-- name: sj_json_exists
+-- ordered
+-- needs: M3
+SELECT id, JSON_EXISTS(body, '$.name'), JSON_EXISTS(body, '$.tags[0]'), JSON_EXISTS(body, '$.nested.l1.l2.l3'), JSON_EXISTS(body, '$.zzz') FROM fepg_seed.docs WHERE id IN (1,2,3) ORDER BY id;
+
+-- name: sj_json_exists_wildcard
+-- ordered
+-- needs: M3
+SELECT id, JSON_EXISTS(body, '$.items[*]'), JSON_EXISTS(body, '$.tags[*]') FROM fepg_seed.docs WHERE id IN (1,2) ORDER BY id;
+
+-- name: sj_json_exists_strict
+-- ordered
+-- needs: M3
+SELECT JSON_EXISTS(body, 'strict $.name'), JSON_EXISTS(body, 'lax $.zzz') FROM fepg_seed.docs WHERE id = 1;
+
+-- name: sj_json_exists_filter
+-- ordered
+-- needs: M3
+SELECT id FROM fepg_seed.docs WHERE JSON_EXISTS(body, '$.obj') ORDER BY id;
+
+-- name: sj_json_value
+-- ordered
+-- needs: M3
+SELECT id, JSON_VALUE(body, '$.name'), JSON_VALUE(body, '$.n'), JSON_VALUE(body, '$.ok'), JSON_VALUE(body, '$.zzz'), JSON_VALUE(body, '$.tags[1]'), JSON_VALUE(body, '$.nested.l1.l2.l3') FROM fepg_seed.docs WHERE id IN (1,2,3) ORDER BY id;
+
+-- name: sj_json_value_returning
+-- ordered
+-- needs: M3
+SELECT JSON_VALUE(body, '$.n' RETURNING int) + 1, JSON_VALUE(body, '$.price' RETURNING numeric(10,2)), JSON_VALUE(body, '$.when' RETURNING date), JSON_VALUE(body, '$.ok' RETURNING boolean) FROM fepg_seed.docs WHERE id = 1;
+
+-- name: sj_json_value_default
+-- ordered
+-- needs: M3
+SELECT id, JSON_VALUE(body, '$.zzz' DEFAULT 'none' ON EMPTY), JSON_VALUE(body, '$.name' DEFAULT 'none' ON EMPTY), JSON_VALUE(body, '$.tags' DEFAULT 'bad' ON ERROR) FROM fepg_seed.docs WHERE id IN (1,2) ORDER BY id;
+
+-- name: sj_json_value_container_null
+-- ordered
+-- needs: M3
+SELECT JSON_VALUE(body, '$.nested'), JSON_VALUE(body, '$.items') FROM fepg_seed.docs WHERE id = 1;
+
+-- name: sj_json_value_odd_keys
+-- ordered
+-- needs: M3
+SELECT JSON_VALUE(body, '$."a b"'), JSON_VALUE(body, '$."d.e"'), JSON_VALUE(body, '$."é"') FROM fepg_seed.docs WHERE id = 5;
+
+-- name: sj_json_value_text_input
+-- ordered
+-- needs: M3
+SELECT JSON_VALUE(body_text, '$.name') FROM fepg_seed.docs WHERE id IN (1,2) ORDER BY id;
+
+-- name: sj_json_value_filter
+-- ordered
+-- needs: M3
+SELECT id FROM fepg_seed.docs WHERE JSON_VALUE(body, '$.n' RETURNING int) >= 1 ORDER BY id;
+
+-- name: sj_json_query
+-- ordered
+-- needs: M3
+SELECT id, JSON_QUERY(body, '$.nested'), JSON_QUERY(body, '$.tags'), JSON_QUERY(body, '$.items[0]'), JSON_QUERY(body, '$.zzz') FROM fepg_seed.docs WHERE id IN (1,2) ORDER BY id;
+
+-- name: sj_json_query_scalar
+-- ordered
+-- needs: M3
+SELECT JSON_QUERY(body, '$.n'), JSON_QUERY(body, '$.name') FROM fepg_seed.docs WHERE id = 1;
+
+-- name: sj_json_query_omit_quotes
+-- ordered
+-- needs: M3
+SELECT JSON_QUERY(body, '$.name' RETURNING text OMIT QUOTES) FROM fepg_seed.docs WHERE id = 1;
+
+-- name: sj_json_query_empty_array
+-- ordered
+-- needs: M3
+SELECT JSON_QUERY(body, '$.zzz' EMPTY ARRAY ON EMPTY), JSON_QUERY(body, '$.zzz' EMPTY OBJECT ON EMPTY) FROM fepg_seed.docs WHERE id = 1;
+
+-- name: sj_json_query_wildcard_wrapper
+-- ordered
+-- needs: M3
+SELECT id, JSON_QUERY(body, '$.items[*].id' WITH WRAPPER), JSON_QUERY(body, '$.tags[*]' WITH UNCONDITIONAL WRAPPER) FROM fepg_seed.docs WHERE id = 1;
+
+-- name: pg18_functions
+-- needs: M3
+SELECT random(1, 6) BETWEEN 1 AND 6, to_bin(10), to_oct(64), array_reverse(ARRAY[1,2,3]), casefold('AbC'), array_sort(ARRAY[3,NULL,1,2]);
+
+-- name: pg18_any_value
+-- ordered
+-- needs: M3
+SELECT segment, any_value(segment) FROM fepg_seed.customers WHERE id <= 6 GROUP BY segment ORDER BY segment;

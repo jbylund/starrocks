@@ -41,7 +41,7 @@ def parse_log(path):
             m = re.match(r"execute ([^:]*): (.*)$", msg, re.S)
             if m:
                 out.append({"pid": pid, "protocol": "extended", "sql": m.group(2), "params": None})
-        elif level == "DETAIL" and out and msg.startswith("parameters: ") and out[-1]["pid"] == pid:
+        elif level == "DETAIL" and out and msg.lower().startswith("parameters: ") and out[-1]["pid"] == pid:
             ps = {}
             for n, v in PARAM.findall(msg):
                 ps[int(n)] = None if v == "NULL" else v[1:-1].replace("''", "'")

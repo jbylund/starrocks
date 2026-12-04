@@ -53,11 +53,11 @@ public final class PgSettingsRegistryImpl implements PgSettingsRegistry {
     /** query_timeout when statement_timeout is reset or set to 0 (no limit in PG; StarRocks needs a positive value). */
     static final int DEFAULT_QUERY_TIMEOUT_S = 300;
 
-    /** The reportable (GUC_REPORT) settings of PostgreSQL 14. */
+    /** The reportable (GUC_REPORT) settings of PostgreSQL 18: PG 16 added scram_iterations, PG 18 search_path. */
     private static final Set<String> REPORTABLE = Set.of("server_version", "server_encoding", "client_encoding",
             "application_name", "default_transaction_read_only", "in_hot_standby", "is_superuser",
             "session_authorization", "datestyle", "intervalstyle", "timezone", "integer_datetimes",
-            "standard_conforming_strings");
+            "standard_conforming_strings", "scram_iterations", SEARCH_PATH);
 
     /** One setting. */
     private record Def(String name, Function<PgSession, String> defaultValue, String description, String category,
@@ -88,6 +88,8 @@ public final class PgSettingsRegistryImpl implements PgSettingsRegistry {
                 "Reporting and Logging / What to Log", "string", "user", false, v -> v);
         def("default_transaction_read_only", s -> "off", "Sets the default read-only status of new transactions.",
                 "Client Connection Defaults / Statement Behavior", "bool", "user", false, bool("default_transaction_read_only"));
+        ro("scram_iterations", s -> "4096", "Sets the iteration count for SCRAM secret generation.",
+                "Connections and Authentication / Authentication", "integer");
         ro("in_hot_standby", s -> "off", "Shows whether hot standby is currently active.", "Preset Options", "bool");
         ro("is_superuser", s -> CompatWs4Auth.isSuperuser(s.context()) ? "on" : "off",
                 "Shows whether the current user is a superuser.", "Preset Options", "bool");

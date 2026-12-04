@@ -361,6 +361,61 @@ final class PgSubqueryRewriter {
     }
 
     /**
+     * {@code (SELECT string_agg(v, sep) FROM R WHERE k = ANY(outer_array) AND p)}, where the array is an outer column that
+     * StarRocks cannot use in a subquery predicate. One subquery aggregates the pairs {@code (k, v)} of R into a single array
+     * of structs, so each key stays with its value whatever the order of the rows; the pairs whose key is in the outer array
+     * are kept, and their values are joined. A result of nothing, or of only empty strings, is NULL, as string_agg gives for
+     * no rows. The order of the values is the order of R, not of the array.
+     *
+     * <p>Only for a FROM clause of catalog relations ({@code catalog} says so): these are the relations that fe-pg builds,
+     * whose rows StarRocks cannot see an array column of the outer row in; a user table keeps its original query.
+     *
+     * @return the replacement, or null when the query has another shape
+     */
+    static Expr scalarMembership(QueryStatement first, java.util.function.Predicate<Relation> catalog) {
+        int at = membershipIndex(first, true);
+        if (at < 0) {
+            return null;
+        }
+        SelectRelation select = (SelectRelation) first.getQueryRelation();
+        if (!allMatch(select.getRelation(), catalog) || select.getSelectList().getItems().size() != 1
+                || !(select.getSelectList().getItems().get(0).getExpr() instanceof FunctionCallExpr agg)
+                || !agg.getFunctionName().equals("group_concat") || agg.getChildren().size() != 2
+                || agg.getParams().isDistinct() || agg.getParams().getOrderByElements() != null
+                && !agg.getParams().getOrderByElements().isEmpty() || select.getGroupByClause() != null) {
+            return null;
+        }
+        Expr membership = conjuncts(select.getPredicate()).get(at);
+        Expr outerArray = membership.getChild(0);
+        Expr key = membership.getChild(1);
+        Expr value = agg.getChild(0);
+        Expr separator = agg.getChild(1);
+        select.getSelectList().setItems(new ArrayList<>(List.of(new SelectListItem(new FunctionCallExpr("array_agg",
+                new ArrayList<>(List.of(new FunctionCallExpr("named_struct", new ArrayList<>(List.of(
+                        new com.starrocks.sql.ast.expression.StringLiteral("k"), key.clone(),
+                        new com.starrocks.sql.ast.expression.StringLiteral("v"), value.clone())))))), "__p"))));
+        withoutConjunct(select, at);
+        Expr kept = new FunctionCallExpr("array_filter", new ArrayList<>(List.of(new Subquery(first),
+                new com.starrocks.sql.ast.expression.LambdaFunctionExpr(List.of(new FunctionCallExpr("array_contains",
+                        List.of(outerArray.clone(), new com.starrocks.sql.ast.expression.SubfieldExpr(
+                                new SlotRef(com.starrocks.sql.ast.QualifiedName.of(List.of("__pg_p"))), List.of("k")))),
+                        new com.starrocks.sql.ast.expression.LambdaArgument("__pg_p"))))));
+        Expr values = new FunctionCallExpr("array_map", new ArrayList<>(List.of(
+                new com.starrocks.sql.ast.expression.LambdaFunctionExpr(List.of(new com.starrocks.sql.ast.expression.SubfieldExpr(
+                        new SlotRef(com.starrocks.sql.ast.QualifiedName.of(List.of("__pg_p"))), List.of("v")),
+                        new com.starrocks.sql.ast.expression.LambdaArgument("__pg_p"))), kept)));
+        return new FunctionCallExpr("nullif", new ArrayList<>(List.of(new FunctionCallExpr("array_join", new ArrayList<>(
+                List.of(values, separator.clone()))), new com.starrocks.sql.ast.expression.StringLiteral(""))));
+    }
+
+    private static boolean allMatch(Relation r, java.util.function.Predicate<Relation> catalog) {
+        if (r instanceof JoinRelation j) {
+            return allMatch(j.getLeft(), catalog) && allMatch(j.getRight(), catalog);
+        }
+        return catalog.test(r);
+    }
+
+    /**
      * {@code ARRAY(SELECT v FROM R WHERE k = ANY(outer_array) AND p ORDER BY o)}, where the array is an outer column that
      * StarRocks cannot use in a subquery predicate: the values and the keys of R are aggregated once, and the values whose key
      * is in the outer array are kept with {@code array_filter}. The query is built twice, once for each aggregate; null when
@@ -452,7 +507,13 @@ final class PgSubqueryRewriter {
 
     /** The index of the one conjunct {@code array_contains(outer array, inner key)}, or -1. */
     private static int membershipIndex(QueryStatement q) {
-        if (!(q.getQueryRelation() instanceof SelectRelation r) || !simple(r, true)
+        return membershipIndex(q, false);
+    }
+
+    private static int membershipIndex(QueryStatement q, boolean aggregate) {
+        if (!(q.getQueryRelation() instanceof SelectRelation r) || !aggregate && !simple(r, true)
+                || aggregate && (r.getSelectList().getItems().size() != 1 || r.getSelectList().isDistinct()
+                || r.hasGroupByClause() || r.getHaving() != null || r.getLimit() != null || r.getRelation() == null)
                 || tableFunction(r.getRelation()) != null) {
             return -1;
         }
@@ -469,7 +530,7 @@ final class PgSubqueryRewriter {
             if (c instanceof FunctionCallExpr f && f.getFunctionName().equals("array_contains") && found < 0
                     && kind(f.getChild(0), innerNames) == OUTER && kind(f.getChild(1), innerNames) == INNER) {
                 found = i;
-            } else {
+            } else if (!aggregate || !isCorrelatedEquality(c, innerNames)) {
                 return -1;
             }
         }
@@ -547,7 +608,7 @@ final class PgSubqueryRewriter {
         return found[0];
     }
 
-    private static void names(Relation r, Set<String> out) {
+    static void names(Relation r, Set<String> out) {
         if (r instanceof JoinRelation j) {
             names(j.getLeft(), out);
             names(j.getRight(), out);

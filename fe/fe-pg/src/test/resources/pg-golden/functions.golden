@@ -38,7 +38,7 @@ select array_agg(a), array_length(a, 1), unnest(a), cardinality(a) from t
 FROM `t` CROSS JOIN LATERAL unnest(`a`) __pg_f1(`unnest`)
 ----
 select current_schema(), current_database(), version(), pg_backend_pid()
->>> SELECT CAST(NULL AS VARCHAR(1048576)) AS `current_schema`, 'default_catalog' AS `current_database`, 'PostgreSQL 14.0 on StarRocks <version>' AS `version`, 0 AS `pg_backend_pid`
+>>> SELECT CAST(NULL AS VARCHAR(1048576)) AS `current_schema`, 'default_catalog' AS `current_database`, 'PostgreSQL 18.4 on StarRocks <version>' AS `version`, 0 AS `pg_backend_pid`
 ----
 select a::regclass, a::regtype::text, 'users'::regclass::oid from t
 >>> ERROR 42P01 relation "users" does not exist.

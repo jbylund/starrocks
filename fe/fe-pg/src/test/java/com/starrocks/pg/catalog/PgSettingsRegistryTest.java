@@ -33,8 +33,8 @@ public class PgSettingsRegistryTest extends PgCatalogTestBase {
     @Test
     public void testDefaults() {
         TestSession s = rootSession();
-        Assertions.assertEquals("14.0", registry.get(s, "server_version").get());
-        Assertions.assertEquals("140000", registry.get(s, "server_version_num").get());
+        Assertions.assertEquals("18.4", registry.get(s, "server_version").get());
+        Assertions.assertEquals("180004", registry.get(s, "server_version_num").get());
         Assertions.assertEquals("UTF8", registry.get(s, "CLIENT_ENCODING").get());
         Assertions.assertEquals("ISO, MDY", registry.get(s, "datestyle").get());
         Assertions.assertEquals("on", registry.get(s, "standard_conforming_strings").get());
@@ -179,8 +179,8 @@ public class PgSettingsRegistryTest extends PgCatalogTestBase {
         Assertions.assertEquals(java.util.Set.of("server_version", "server_encoding", "client_encoding",
                 "application_name", "default_transaction_read_only", "in_hot_standby", "is_superuser",
                 "session_authorization", "DateStyle", "IntervalStyle", "TimeZone", "integer_datetimes",
-                "standard_conforming_strings"), r.keySet());
-        Assertions.assertEquals("14.0", r.get("server_version"));
+                "standard_conforming_strings", "scram_iterations", "search_path"), r.keySet());
+        Assertions.assertEquals("18.4", r.get("server_version"));
         Assertions.assertEquals("on", r.get("integer_datetimes"));
     }
 
@@ -221,7 +221,7 @@ public class PgSettingsRegistryTest extends PgCatalogTestBase {
     @Test
     public void testReadOnlySessionGivesDefaultsAndRefusesWrites() {
         PgSession readOnly = PgSession.of(rootSession().context());
-        Assertions.assertEquals("14.0", registry.get(readOnly, "server_version").get());
+        Assertions.assertEquals("18.4", registry.get(readOnly, "server_version").get());
         Assertions.assertEquals("UTF8", registry.get(readOnly, "client_encoding").get());
         Assertions.assertEquals("25006", state(Assertions.assertThrows(PgSqlException.class,
                 () -> registry.set(readOnly, "application_name", "x"))));

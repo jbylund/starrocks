@@ -45,8 +45,8 @@ final class PgRelations {
 
     static {
         pg("pg_type", "oid:oid typname:name typnamespace:oid typowner:oid typlen:int2 typbyval:bool typtype:char "
-                + "typcategory:char typispreferred:bool typisdefined:bool typdelim:char typrelid:oid typelem:oid "
-                + "typarray:oid typinput:regproc typoutput:regproc typreceive:regproc typsend:regproc "
+                + "typcategory:char typispreferred:bool typisdefined:bool typdelim:char typrelid:oid typsubscript:regproc "
+                + "typelem:oid typarray:oid typinput:regproc typoutput:regproc typreceive:regproc typsend:regproc "
                 + "typmodin:regproc typmodout:regproc typanalyze:regproc typalign:char typstorage:char "
                 + "typnotnull:bool typbasetype:oid typtypmod:int4 typndims:int4 typcollation:oid "
                 + "typdefaultbin:pg_node_tree typdefault:text typacl:aclitem[]",
@@ -57,16 +57,17 @@ final class PgRelations {
                 PgRelations::pgNamespace);
         pg("pg_class", "oid:oid relname:name relnamespace:oid reltype:oid reloftype:oid relowner:oid relam:oid "
                 + "relfilenode:oid reltablespace:oid relpages:int4 reltuples:float4 relallvisible:int4 "
-                + "reltoastrelid:oid relhasindex:bool relisshared:bool relpersistence:char relkind:char "
+                + "relallfrozen:int4 reltoastrelid:oid relhasindex:bool relisshared:bool relpersistence:char relkind:char "
                 + "relnatts:int2 relchecks:int2 relhasrules:bool relhastriggers:bool relhassubclass:bool "
                 + "relrowsecurity:bool relforcerowsecurity:bool relispopulated:bool relreplident:char "
                 + "relispartition:bool relrewrite:oid relfrozenxid:xid relminmxid:xid relacl:aclitem[] "
                 + "reloptions:text[] relpartbound:pg_node_tree", CLASS_HINTS, PgRelations::pgClass);
-        pg("pg_attribute", "attrelid:oid attname:name atttypid:oid attstattarget:int4 attlen:int2 attnum:int2 "
-                + "attndims:int4 attcacheoff:int4 atttypmod:int4 attbyval:bool attalign:char attstorage:char "
+        pg("pg_attribute", "attrelid:oid attname:name atttypid:oid attlen:int2 attnum:int2 "
+                + "atttypmod:int4 attndims:int2 attbyval:bool attalign:char attstorage:char "
                 + "attcompression:char attnotnull:bool atthasdef:bool atthasmissing:bool attidentity:char "
-                + "attgenerated:char attisdropped:bool attislocal:bool attinhcount:int4 attcollation:oid "
-                + "attacl:aclitem[] attoptions:text[] attfdwoptions:text[]",
+                + "attgenerated:char attisdropped:bool attislocal:bool attinhcount:int2 attcollation:oid "
+                + "attstattarget:int2 attacl:aclitem[] attoptions:text[] attfdwoptions:text[] "
+                + "attmissingval:text[]",
                 new RelSpec.HintCols(List.of(), List.of(), List.of(), List.of("attrelid"), false),
                 PgRelations::pgAttribute);
         pg("pg_attrdef", "oid:oid adrelid:oid adnum:int2 adbin:text",
@@ -76,14 +77,15 @@ final class PgRelations {
                 new RelSpec.HintCols(List.of(), List.of(), List.of(), List.of("objoid"), false),
                 PgRelations::pgDescription);
         pg("pg_constraint", "oid:oid conname:name connamespace:oid contype:char condeferrable:bool "
-                + "condeferred:bool convalidated:bool conrelid:oid contypid:oid conindid:oid conparentid:oid "
+                + "condeferred:bool conenforced:bool convalidated:bool conrelid:oid contypid:oid conindid:oid conparentid:oid "
                 + "confrelid:oid confupdtype:char confdeltype:char confmatchtype:char conislocal:bool "
-                + "coninhcount:int4 connoinherit:bool conkey:int2[] confkey:int2[] conpfeqop:oid[] "
-                + "conppeqop:oid[] conffeqop:oid[] conexclop:oid[] conbin:pg_node_tree",
+                + "coninhcount:int4 connoinherit:bool conperiod:bool conkey:int2[] confkey:int2[] conpfeqop:oid[] "
+                + "conppeqop:oid[] conffeqop:oid[] confdelsetcols:int2[] conexclop:oid[] conbin:pg_node_tree",
                 new RelSpec.HintCols(List.of(), List.of("connamespace"), List.of(),
                         List.of("conrelid", "oid", "conindid"), false), PgRelations::pgConstraint);
         pg("pg_index", "indexrelid:oid indrelid:oid indnatts:int2 indnkeyatts:int2 indisunique:bool "
-                + "indisprimary:bool indisexclusion:bool indimmediate:bool indisclustered:bool indisvalid:bool "
+                + "indnullsnotdistinct:bool indisprimary:bool indisexclusion:bool indimmediate:bool "
+                + "indisclustered:bool indisvalid:bool "
                 + "indcheckxmin:bool indisready:bool indislive:bool indisreplident:bool indkey:int2vector "
                 + "indcollation:oidvector indclass:oidvector indoption:int2vector indexprs:pg_node_tree "
                 + "indpred:pg_node_tree",
@@ -91,11 +93,13 @@ final class PgRelations {
                 PgRelations::pgIndex);
         pg("pg_am", "oid:oid amname:name amhandler:regproc amtype:char", RelSpec.HintCols.NONE, PgRelations::pgAm);
         pg("pg_collation", "oid:oid collname:name collnamespace:oid collowner:oid collprovider:char "
-                + "collisdeterministic:bool collencoding:int4 collcollate:name collctype:name collversion:text",
+                + "collisdeterministic:bool collencoding:int4 collcollate:text collctype:text colllocale:text "
+                + "collicurules:text collversion:text",
                 RelSpec.HintCols.NONE, PgRelations::pgCollation);
-        pg("pg_database", "oid:oid datname:name datdba:oid encoding:int4 datcollate:name datctype:name "
-                + "datistemplate:bool datallowconn:bool datconnlimit:int4 datlastsysoid:oid datfrozenxid:xid "
-                + "datminmxid:xid dattablespace:oid datacl:aclitem[]", RelSpec.HintCols.NONE, PgRelations::pgDatabase);
+        pg("pg_database", "oid:oid datname:name datdba:oid encoding:int4 datlocprovider:char "
+                + "datistemplate:bool datallowconn:bool dathasloginevt:bool datconnlimit:int4 datfrozenxid:xid "
+                + "datminmxid:xid dattablespace:oid datcollate:text datctype:text datlocale:text daticurules:text "
+                + "datcollversion:text datacl:aclitem[]", RelSpec.HintCols.NONE, PgRelations::pgDatabase);
         pg("pg_roles", "rolname:name rolsuper:bool rolinherit:bool rolcreaterole:bool rolcreatedb:bool "
                 + "rolcanlogin:bool rolreplication:bool rolconnlimit:int4 rolpassword:text "
                 + "rolvaliduntil:timestamptz rolbypassrls:bool rolconfig:text[] oid:oid", RelSpec.HintCols.NONE,
@@ -142,15 +146,17 @@ final class PgRelations {
         empty("pg_policy", "oid:oid polname:name polrelid:oid polcmd:char polpermissive:bool polroles:oid[] "
                 + "polqual:pg_node_tree polwithcheck:pg_node_tree");
         empty("pg_publication", "oid:oid pubname:name pubowner:oid puballtables:bool pubinsert:bool "
-                + "pubupdate:bool pubdelete:bool pubtruncate:bool pubviaroot:bool");
-        empty("pg_publication_rel", "oid:oid prpubid:oid prrelid:oid");
+                + "pubupdate:bool pubdelete:bool pubtruncate:bool pubviaroot:bool pubgencols:char");
+        empty("pg_publication_rel", "oid:oid prpubid:oid prrelid:oid prqual:pg_node_tree prattrs:int2vector");
+        empty("pg_publication_namespace", "oid:oid pnpubid:oid pnnspid:oid");
         empty("pg_sequence", "seqrelid:oid seqtypid:oid seqstart:int8 seqincrement:int8 seqmax:int8 seqmin:int8 "
                 + "seqcache:int8 seqcycle:bool");
         empty("pg_depend", "classid:oid objid:oid objsubid:int4 refclassid:oid refobjid:oid refobjsubid:int4 "
                 + "deptype:char");
         empty("pg_statistic_ext", "oid:oid stxrelid:oid stxname:name stxnamespace:oid stxowner:oid "
-                + "stxstattarget:int4 stxkeys:int2vector stxkind:text[]");
-        empty("pg_auth_members", "roleid:oid member:oid grantor:oid admin_option:bool");
+                + "stxstattarget:int4 stxkeys:int2vector stxkind:text[] stxexprs:pg_node_tree");
+        empty("pg_auth_members", "oid:oid roleid:oid member:oid grantor:oid admin_option:bool inherit_option:bool "
+                + "set_option:bool");
         empty("pg_opclass", "oid:oid opcmethod:oid opcname:name opcnamespace:oid opcowner:oid opcfamily:oid "
                 + "opcintype:oid opcdefault:bool opckeytype:oid");
         empty("pg_tablespace", "oid:oid spcname:name spcowner:oid spcacl:aclitem[] spcoptions:text[]");
@@ -414,7 +420,8 @@ final class PgRelations {
         for (CatalogSnapshot.Rel rel : b.snapshot().rels) {
             if (rel.hasPrimaryKey()) {
                 r.add("oid", rel.pkConstraintOid, "conname", rel.pkIndexName(), "connamespace", rel.ns.oid(),
-                        "contype", "p", "convalidated", true, "conrelid", rel.oid, "conindid", rel.pkIndexOid,
+                        "contype", "p", "conenforced", true, "convalidated", true, "conrelid", rel.oid,
+                        "conindid", rel.pkIndexOid,
                         "confupdtype", "a", "confdeltype", "a", "confmatchtype", "s", "conislocal", true,
                         "connoinherit", true, "conkey", ints(rel.pkAttnums()));
             }
@@ -469,7 +476,8 @@ final class PgRelations {
                 continue;
             }
             r.add("oid", PgOids.catalog(c), "datname", c, "datdba", PgOids.ROLE_SUPERUSER, "encoding", 6,
-                    "datcollate", "en_US.UTF-8", "datctype", "en_US.UTF-8", "datallowconn", true, "datconnlimit", -1,
+                    "datlocprovider", "c", "datcollate", "en_US.UTF-8", "datctype", "en_US.UTF-8",
+                    "datallowconn", true, "datconnlimit", -1,
                     "datminmxid", 1, "dattablespace", 1663);
         }
     }

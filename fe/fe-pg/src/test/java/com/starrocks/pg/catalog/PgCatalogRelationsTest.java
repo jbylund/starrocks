@@ -162,6 +162,10 @@ public class PgCatalogRelationsTest extends PgCatalogTestBase {
         Assertions.assertEquals(List.of(1), get("pg_index", idx.get(0), "indkey"));
         Assertions.assertEquals(get("pg_constraint", cons.get(0), "conindid"), get("pg_index", idx.get(0),
                 "indexrelid"));
+        // PostgreSQL 18 columns the clients select
+        Assertions.assertEquals(true, get("pg_constraint", cons.get(0), "conenforced"));
+        Assertions.assertEquals(false, get("pg_constraint", cons.get(0), "conperiod"));
+        Assertions.assertEquals(false, get("pg_index", idx.get(0), "indnullsnotdistinct"));
         // a duplicate-key table has no primary key
         long t2 = table("pgdb", "t2").getId() + 16384;
         Assertions.assertEquals(0, rows("pg_constraint", s, PgCatalogHints.of(Map.of("conrelid", t2))).size());
@@ -189,13 +193,19 @@ public class PgCatalogRelationsTest extends PgCatalogTestBase {
         Assertions.assertTrue(column("pg_collation", rows("pg_collation", s), "collname").contains("default"));
         List<Object[]> dbs = rows("pg_database", s);
         Assertions.assertEquals("default_catalog", get("pg_database", dbs.get(0), "datname"));
+        Assertions.assertEquals("c", get("pg_database", dbs.get(0), "datlocprovider"));
+        Assertions.assertEquals(false, get("pg_database", dbs.get(0), "dathasloginevt"));
+        for (String r : List.of("pg_publication", "pg_publication_rel", "pg_statistic_ext", "pg_auth_members",
+                "pg_publication_namespace")) {
+            Assertions.assertTrue(rows(r, s).isEmpty());
+        }
         Assertions.assertTrue(column("pg_roles", rows("pg_roles", s), "rolname").contains("root"));
         Assertions.assertTrue(column("pg_user", rows("pg_user", s), "usename").contains("root"));
         List<Object[]> procs = rows("pg_proc", s);
         Assertions.assertTrue(column("pg_proc", procs, "proname").contains("format_type"));
         List<Object[]> settings = rows("pg_settings", s);
         Assertions.assertTrue(column("pg_settings", settings, "name").contains("TimeZone"));
-        Assertions.assertEquals("14.0", get("pg_settings", find("pg_settings", settings, "name", "server_version"),
+        Assertions.assertEquals("18.4", get("pg_settings", find("pg_settings", settings, "name", "server_version"),
                 "setting"));
     }
 

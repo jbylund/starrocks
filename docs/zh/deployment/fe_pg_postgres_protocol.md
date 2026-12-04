@@ -54,7 +54,7 @@ fe-pg 读取 `$STARROCKS_HOME` 下的 `conf/pg.conf`。格式与 `fe.conf` 相�
 | `pg_ssl_cert` | 未设置 | TLS 使用的 PEM 证书文件。`pg_ssl_cert` 和 `pg_ssl_key` 均未设置时，fe-pg 复用 FE 的 SSL keystore。 |
 | `pg_ssl_key` | 未设置 | TLS 使用的 PEM 私钥文件。 |
 | `pg_io_threads` | `4` | 监听器的 I/O 工作线程数。 |
-| `pg_server_version` | `14.0` | 作为 `server_version` 报告给客户端的版本字符串。 |
+| `pg_server_version` | `18.4` | 作为 `server_version` 报告给客户端的版本字符串。 |
 | `pg_portal_buffer_bytes` | `67108864`（64 MiB） | 客户端分批获取结果时，单个 portal 结果缓冲区的最大大小。 |
 | `pg_max_statement_bytes` | `16777216`（16 MiB） | 单条语句的最大大小。 |
 | `pg_catalog_cache_ttl_ms` | `5000` | 会话缓存 `pg_catalog` 列表的时间，单位为毫秒。 |
@@ -94,6 +94,8 @@ fe-pg 将 PostgreSQL 的 JSON 运算符和函数转换为 StarRocks 的 `JSON` �
   - `json(b)_typeof` 会把文本为 `null`、`true` 或数字的 JSON 字符串读作相应类型。
   - JSON 上的 `@>` 和 `<@` 匹配顶层键和数组；嵌套在对象内的对象必须相等，而不是子集。
   - `#>`、`?|` 和 `?&` 的路径和键列表必须是常量。不支持 `jsonb_set`、`jsonb_insert`、`jsonb_strip_nulls`、`jsonb || jsonb`、`jsonb - key`、`#-`、`JSON_VALUE`、`JSON_QUERY` 和 `JSON_EXISTS`。
+  - SQL/JSON（PostgreSQL 16 和 17）：支持 `JSON_OBJECT`、`JSON_ARRAY`、`JSON_OBJECTAGG`、`JSON_ARRAYAGG`（`NULL` 或 `ABSENT ON NULL`、`RETURNING json`、`jsonb`、`text`）、`IS [NOT] JSON [VALUE | OBJECT | ARRAY | SCALAR]`、`JSON_EXISTS`、`JSON_VALUE` 和 `JSON_QUERY`。路径支持 `$`、成员名、非负下标和 `[*]`；过滤器、`last`、范围、方法、`PASSING` 变量、`WITH UNIQUE KEYS`、`ERROR ON EMPTY` 和 `ERROR ON ERROR`、`JSON_TABLE` 以及带 `CONDITIONAL WRAPPER` 的 `JSON_QUERY` 会被拒绝。`lax` 和 `strict` 路径的转换结果相同，因此 `lax` 不会展开数组。`JSON_OBJECT` 会把形如 JSON 对象或数组的字符串值作为 JSON 嵌入。对以大括号或中括号开头的文本使用 `IS JSON` 时，文本必须能被解析；对 `json` 列使用 `IS JSON` 时按其文本判断。
+  - 另外映射了 PostgreSQL 16 到 18 的 `any_value`、`random(min, max)`、`to_bin` 和 `to_oct`（非负值）、`array_reverse`、`array_sort`（不带方向选项）和 `casefold`（等同于 `lower`）。不支持 `uuidv7` 和 `uuid_extract_timestamp`。
   - 不支持在横向 record 旁使用 `SELECT *`，也不支持在选择列表中使用 `json(b)_each`。
 
 ## 当前版本的限制
