@@ -692,12 +692,11 @@ final class PgQueryBuilder {
         List<Expr> arguments = st.exprs.buildAll(call.getFuncCall().getArgsList());
         Optional<PgCatalogProvider> provider = PgServices.catalog();
         if (provider.isPresent()) {
-            Optional<Relation> provided = provider.get().resolveTableFunction(functionName, arguments, st.session);
+            // WITH ORDINALITY asks for the function's relation with the position column, named "<function>$ordinality"
+            Optional<Relation> provided = provider.get().resolveTableFunction(
+                    r.getOrdinality() ? functionName + "$ordinality" : functionName, arguments, st.session);
             if (provided.isPresent()) {
                 Relation relation = provided.get();
-                if (r.getOrdinality()) {
-                    relation = withOrdinality(relation, functionName);
-                }
                 if (relation instanceof QueryRelation qr) {
                     relation = new SubqueryRelation(new QueryStatement(qr));
                 }
@@ -728,23 +727,6 @@ final class PgQueryBuilder {
             rel.setAlias(new TableName(null, PgFunctions.lastName(call.getFuncCall())));
         }
         return rel;
-    }
-
-    /**
-     * WITH ORDINALITY on a catalog function. The catalog functions that fe-pg answers with rows have none to number, so
-     * only an empty relation is accepted: it gets an empty bigint {@code ordinality} column.
-     */
-    private static Relation withOrdinality(Relation relation, String functionName) {
-        if (!(relation instanceof ValuesRelation values) || !values.getRows().isEmpty()) {
-            throw PgParsingException.unsupported("WITH ORDINALITY on " + functionName + "()");
-        }
-        values.setAlias(new TableName(null, "__pg_ord"));
-        List<SelectListItem> items = new ArrayList<>();
-        items.add(new SelectListItem((TableName) null));
-        items.add(new SelectListItem(new com.starrocks.sql.ast.expression.CastExpr(
-                new com.starrocks.sql.ast.expression.TypeDef(com.starrocks.type.IntegerType.BIGINT),
-                new com.starrocks.sql.ast.expression.NullLiteral()), "ordinality"));
-        return new SelectRelation(new SelectList(items, false), values, null, null, null);
     }
 
     /** StarRocks takes a table function only on the right of a lateral join; a lone one gets a one-row input. */

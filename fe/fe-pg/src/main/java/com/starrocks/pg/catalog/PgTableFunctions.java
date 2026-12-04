@@ -70,6 +70,9 @@ final class PgTableFunctions {
                 return Optional.of(relation("word:text catcode:char catdesc:text", rows));
             case "pg_partition_ancestors":
                 return args.size() == 1 ? Optional.of(relation("relid:oid", List.of())) : Optional.empty();
+            case "pg_partition_ancestors$ordinality":
+                // the name WITH ORDINALITY adds to a function: the function's columns and a bigint position
+                return args.size() == 1 ? Optional.of(relation("relid:oid ordinality:int8", List.of())) : Optional.empty();
             case "pg_available_extensions":
                 return args.isEmpty() ? Optional.of(relation(
                         "name:name default_version:text comment:text", List.of()))
