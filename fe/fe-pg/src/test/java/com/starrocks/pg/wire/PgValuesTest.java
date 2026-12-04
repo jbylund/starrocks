@@ -174,4 +174,33 @@ public class PgValuesTest {
         Assertions.assertEquals("{x,\"y z\"}", new String(out, java.nio.charset.StandardCharsets.UTF_8));
         Assertions.assertFalse(PgValues.supportsBinaryResult(1009));
     }
+
+    @Test
+    public void jsonArrayElementsLoseStarRocksSingleQuotes() {
+        Assertions.assertEquals("{\"{\\\"t\\\": \\\"open\\\"}\",\"{\\\"t\\\": \\\"click\\\"}\"}",
+                PgValues.arrayText("['{\"t\": \"open\"}','{\"t\": \"click\"}']", 114));
+        // nested ARRAY<ARRAY<JSON>>
+        Assertions.assertEquals("{{\"{\\\"k\\\": 1}\"},{\"{\\\"k\\\": 2}\"}}",
+                PgValues.arrayText("[['{\"k\": 1}'],['{\"k\": 2}']]", 114));
+        // a quote and a backslash inside the JSON text: StarRocks writes \' and \\
+        Assertions.assertEquals("{\"{\\\"k\\\": \\\"it's\\\"}\"}",
+                PgValues.arrayText("['{\"k\": \"it\\'s\"}']", 114));
+        Assertions.assertEquals("{\"{\\\"b\\\": \\\"q\\\\\\\"r\\\"}\"}",
+                PgValues.arrayText("['{\"b\": \"q\\\\\"r\"}']", 114));
+        Assertions.assertEquals("{NULL}", PgValues.arrayText("[NULL]", 114));
+    }
+
+    @Test
+    public void jsonbBinaryIsAVersionByteThenTheText() throws Exception {
+        Assertions.assertTrue(PgValues.supportsBinaryResult(3802));
+        Assertions.assertFalse(PgValues.supportsBinaryResult(199), "json[] has no binary encoding in v1");
+        Assertions.assertFalse(PgValues.supportsBinaryResult(3807), "jsonb[] has no binary encoding in v1");
+        byte[] text = "{\"a\": 1}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] bin = PgValues.toPgBinary(3802, text, 0, text.length);
+        Assertions.assertEquals(1, bin[0]);
+        Assertions.assertArrayEquals(text, java.util.Arrays.copyOfRange(bin, 1, bin.length));
+        Assertions.assertEquals("{\"a\": 1}", PgValues.decodeParam(3802, true, bin));
+        // json (114) is the same bytes as its text
+        Assertions.assertArrayEquals(text, PgValues.toPgBinary(114, text, 0, text.length));
+    }
 }
