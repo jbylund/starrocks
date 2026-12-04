@@ -244,7 +244,28 @@ interface PgSession {
     String currentCatalog();            // PG database
     String currentSchema();             // PG schema = current StarRocks database
     Optional<String> setting(String name);   // client_encoding, DateStyle, TimeZone, ...
+    default Map<String, String> settingValues();   // mutable on live sessions; written only by PgSettingsRegistry
+    static PgSession of(ConnectContext ctx);        // live session if ctx is a PgSessionCarrier, else read-only view
 }
+interface PgSessionCarrier { PgSession pgSession(); }   // WS2's PgConnectContext implements it
+
+// WS4 provides, WS2 and WS4 call: SET, RESET, SHOW, current_setting(), pg_settings, ParameterStatus.
+interface PgSettingsRegistry {
+    Optional<String> get(PgSession s, String name);
+    void set(PgSession s, String name, String value) throws PgSqlException;
+    void reset(PgSession s, String name) throws PgSqlException;
+    List<PgSetting> all(PgSession s);
+    Map<String, String> reportable(PgSession s);    // WS2 diffs this around each SET to send ParameterStatus
+}
+
+// WS3 provides, WS2 calls on Describe.
+interface PgStatementDescriber {
+    PgDescription describe(String pgSql, int[] declaredTypes, PgSession s) throws PgSqlException;
+}
+record PgDescription(List<PgType> parameterTypes, List<PgColumn> columns /* null = NoData */) {}
+
+// Wiring: implementations register in META-INF/services; callers use PgServices.splitter(), describer(),
+// catalog(), settings(), each Optional (empty = that workstream has not landed; fall back).
 ```
 
 ## Milestones
@@ -299,3 +320,6 @@ M1 comes before the parser and catalog work. It tests the riskiest assumption fi
 - 2026-12-03: Added `PgCatalogHints` to `resolveRelation` (filter pushdown for catalog rows) while drafting WS4.
 - 2026-12-03: The integration branch is `fe-pg`. Workstreams merge into it from their own branches, under the working agreement. Contract types live in `com.starrocks.pg.api` and land in WS1's first change.
 - 2026-12-03: Set provisional defaults for every open question, so workstreams can run without waiting for answers.
+- 2026-12-03: Coordinator contract update: `PgTypes` filled in from the WS2 table (plus `builtins()`, `byName`, `elementOid`, `typmod`), so WS2, WS3 and WS4 don't wait on each other for OIDs. Added `PgSessionCarrier`, `PgSession.settingValues()`, `PgSettingsRegistry`/`PgSetting`, `PgStatementDescriber`/`PgDescription`/`PgColumn`, and `PgServices`, a `ServiceLoader` locator, so workstreams call each other only through `com.starrocks.pg.api`.
+- 2026-12-03: WS3 spike chose libpg_query (JNI) over ANTLR; see [ws3-parser-spike.md](ws3-parser-spike.md). The prebuilt natives for linux-x86_64, linux-aarch64 and macos-aarch64 are checked into fe-pg, built by a script in the module; the owner may revisit this in review.
+- 2026-12-03: Builds run in the `starrocks/dev-env-ubuntu` image against public Maven repositories.

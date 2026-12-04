@@ -16,6 +16,8 @@ package com.starrocks.pg.api;
 
 import com.starrocks.qe.ConnectContext;
 
+import java.util.Collections;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -39,8 +41,29 @@ public interface PgSession {
     /** A client setting such as client_encoding, DateStyle or TimeZone. */
     Optional<String> setting(String name);
 
-    /** A read-only view of a context: catalog and database come from the context, and no settings are known. */
+    /**
+     * The per-session store of PG setting values that differ from their defaults, keyed by lower-case name.
+     * {@link PgSettingsRegistry} reads and writes it; nobody else should. Live sessions (WS2) return a mutable map;
+     * the read-only view of {@link #of(ConnectContext)} returns an empty unmodifiable map.
+     */
+    default Map<String, String> settingValues() {
+        return Collections.emptyMap();
+    }
+
+    /** Whether this is a live PG connection (WS2), as opposed to the read-only view used on the leader. */
+    default boolean isLive() {
+        return false;
+    }
+
+    /**
+     * The session for a context. When the context is a live PG connection (it implements {@link PgSessionCarrier}),
+     * this is that connection's session. Otherwise, for example for a statement forwarded to the leader, it is a
+     * read-only view: catalog and database come from the context, and no settings are known.
+     */
     static PgSession of(ConnectContext context) {
+        if (context instanceof PgSessionCarrier carrier) {
+            return carrier.pgSession();
+        }
         return new PgSession() {
             @Override
             public ConnectContext context() {
