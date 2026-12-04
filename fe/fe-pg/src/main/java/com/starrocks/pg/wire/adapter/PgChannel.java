@@ -59,6 +59,11 @@ public class PgChannel extends MysqlChannel {
         return translator;
     }
 
+    /** The peer as host:port, for logs. */
+    public String remoteAddress() {
+        return getRemoteHostPortString();
+    }
+
     public boolean isTls() {
         return tls != null;
     }
