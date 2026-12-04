@@ -16,7 +16,6 @@ package com.starrocks.pg.catalog;
 
 import com.starrocks.type.ArrayType;
 import com.starrocks.type.BooleanType;
-import com.starrocks.type.DateType;
 import com.starrocks.type.FloatType;
 import com.starrocks.type.IntegerType;
 import com.starrocks.type.StringType;
@@ -59,7 +58,7 @@ public record PgCol(String name, String pgType, Type type) {
             case "pg_node_tree":
                 return StringType.STRING;
             case "timestamptz":
-                return DateType.DATETIME;
+                return PgDeclaredTypes.TIMESTAMPTZ;
             case "int2vector":
             case "oidvector":
             case "oid[]":
