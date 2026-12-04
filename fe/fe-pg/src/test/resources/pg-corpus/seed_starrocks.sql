@@ -1,7 +1,8 @@
 -- fe-pg WS4 replay seed for the fe-pg target: the objects of seed.sql, in PG syntax that the fe-pg dialect accepts.
 -- Differences from seed.sql: no COMMENT ON, CREATE INDEX, REFERENCES or MATERIALIZED VIEW (the dialect does not
 -- accept them yet), no DROP SCHEMA ... CASCADE. Run each statement over the PG port, one per round trip.
--- "public" is the session's current StarRocks database, so create and select a database first if needed.
+-- StarRocks has no built-in "public" database, so the seed creates it next to "sales" (CREATE SCHEMA maps to CREATE DATABASE).
+CREATE SCHEMA IF NOT EXISTS public;
 CREATE SCHEMA IF NOT EXISTS sales;
 
 CREATE TABLE public.users (
