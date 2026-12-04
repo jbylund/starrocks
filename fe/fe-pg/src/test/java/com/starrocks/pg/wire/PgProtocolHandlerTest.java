@@ -151,7 +151,7 @@ public class PgProtocolHandlerTest {
         List<Wire.Msg> m = f.send(Wire.query("SHOW server_version"));
         Assertions.assertEquals("TDCZ", types(m));
         Assertions.assertEquals("server_version", m.get(0).cstr(2));
-        Assertions.assertEquals("14.0", m.get(1).dataRowText(0));
+        Assertions.assertEquals("18.4", m.get(1).dataRowText(0));
         m = f.send(Wire.query("SHOW TIME ZONE"));
         Assertions.assertEquals("TimeZone", m.get(0).cstr(2));
         Assertions.assertEquals("SHOW", m.get(2).cstr(0));

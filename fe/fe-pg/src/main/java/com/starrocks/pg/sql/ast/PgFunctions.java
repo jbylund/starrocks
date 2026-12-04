@@ -13,6 +13,7 @@
 
 package com.starrocks.pg.sql.ast;
 
+import com.starrocks.pg.api.PgConfig;
 import com.starrocks.pg.sql.proto.PgQuery;
 import com.starrocks.sql.ast.OrderByElement;
 import com.starrocks.sql.ast.expression.CastExpr;
@@ -228,7 +229,7 @@ final class PgFunctions {
         }
         switch (name) {
             case "version":
-                return new StringLiteral("PostgreSQL 14.0 (StarRocks fe-pg)");
+                return new StringLiteral("PostgreSQL " + PgConfig.get().serverVersion() + " (StarRocks fe-pg)");
             case "current_database":
                 return new InformationFunction("CATALOG");
             case "current_schema":

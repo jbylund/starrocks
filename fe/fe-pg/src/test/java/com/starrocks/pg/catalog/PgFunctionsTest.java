@@ -66,7 +66,7 @@ public class PgFunctionsTest extends PgCatalogTestBase {
     @Test
     public void testSessionFunctions() {
         TestSession s = rootSession();
-        Assertions.assertTrue(sql(s, "version").contains("PostgreSQL 14.0 on StarRocks "), sql(s, "version"));
+        Assertions.assertTrue(sql(s, "version").contains("PostgreSQL 18.4 on StarRocks "), sql(s, "version"));
         Assertions.assertEquals("'default_catalog'", sql(s, "current_database"));
         Assertions.assertEquals("'pgdb'", sql(s, "current_schema"));
         Assertions.assertEquals("'root'", sql(s, "current_user"));
@@ -83,7 +83,7 @@ public class PgFunctionsTest extends PgCatalogTestBase {
     @Test
     public void testCurrentSetting() throws Exception {
         TestSession s = rootSession();
-        Assertions.assertEquals("'14.0'", sql(s, "current_setting", "'server_version'"));
+        Assertions.assertEquals("'18.4'", sql(s, "current_setting", "'server_version'"));
         Assertions.assertEquals("'ISO, MDY'", sql(s, "current_setting", "'DateStyle'"));
         Assertions.assertTrue(sql(s, "current_setting", "'nope'", "true").toUpperCase().contains("NULL"));
         SemanticException e = Assertions.assertThrows(SemanticException.class,

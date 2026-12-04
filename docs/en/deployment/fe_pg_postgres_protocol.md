@@ -54,7 +54,7 @@ fe-pg reads `conf/pg.conf` in `$STARROCKS_HOME`. The format is `key = value` per
 | `pg_ssl_cert` | unset | PEM certificate file for TLS. When `pg_ssl_cert` and `pg_ssl_key` are unset, fe-pg reuses the FE SSL keystore. |
 | `pg_ssl_key` | unset | PEM private key file for TLS. |
 | `pg_io_threads` | `4` | Number of I/O worker threads of the listener. |
-| `pg_server_version` | `14.0` | Version string reported to clients as `server_version`. |
+| `pg_server_version` | `18.4` | Version string reported to clients as `server_version`. |
 | `pg_portal_buffer_bytes` | `67108864` (64 MiB) | Maximum size of the result buffer of one portal when a client fetches in chunks. |
 | `pg_max_statement_bytes` | `16777216` (16 MiB) | Maximum size of one statement. |
 | `pg_catalog_cache_ttl_ms` | `5000` | How long a session caches `pg_catalog` listings, in milliseconds. |
