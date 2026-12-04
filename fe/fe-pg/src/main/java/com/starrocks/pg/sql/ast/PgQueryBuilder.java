@@ -145,13 +145,51 @@ final class PgQueryBuilder {
         QueryRelation left = relation(s.getLarg());
         QueryRelation right = relation(s.getRarg());
         SetQualifier qualifier = s.getAll() ? SetQualifier.ALL : SetQualifier.DISTINCT;
+        QueryRelation combined;
         switch (s.getOp()) {
             case SETOP_UNION:
-                return combine(UnionRelation.class, left, right, qualifier, UnionRelation::new);
+                combined = combine(UnionRelation.class, left, right, qualifier, UnionRelation::new);
+                break;
             case SETOP_INTERSECT:
-                return combine(IntersectRelation.class, left, right, qualifier, IntersectRelation::new);
+                combined = combine(IntersectRelation.class, left, right, qualifier, IntersectRelation::new);
+                break;
             default:
-                return combine(ExceptRelation.class, left, right, qualifier, ExceptRelation::new);
+                combined = combine(ExceptRelation.class, left, right, qualifier, ExceptRelation::new);
+                break;
+        }
+        textNulls(combined);
+        return combined;
+    }
+
+    /**
+     * A column that is a bare NULL in every branch has no type; StarRocks makes it boolean and PG makes it text. When another
+     * branch gives the column a type, the NULL takes that type, so only the all-NULL column is cast.
+     */
+    private static void textNulls(QueryRelation combined) {
+        if (!(combined instanceof SetOperationRelation set)) {
+            return;
+        }
+        List<SelectRelation> selects = new ArrayList<>();
+        for (QueryRelation r : set.getRelations()) {
+            if (!(r instanceof SelectRelation sel)) {
+                return;
+            }
+            selects.add(sel);
+        }
+        int width = selects.get(0).getSelectList().getItems().size();
+        for (int i = 0; i < width; i++) {
+            boolean allNull = true;
+            for (SelectRelation sel : selects) {
+                List<SelectListItem> items = sel.getSelectList().getItems();
+                allNull &= items.size() == width && items.get(i).getExpr() instanceof com.starrocks.sql.ast.expression.NullLiteral;
+            }
+            if (allNull) {
+                for (SelectRelation sel : selects) {
+                    SelectListItem item = sel.getSelectList().getItems().get(i);
+                    item.setExpr(new com.starrocks.sql.ast.expression.CastExpr(
+                            new com.starrocks.sql.ast.expression.TypeDef(com.starrocks.type.StringType.STRING), item.getExpr()));
+                }
+            }
         }
     }
 
@@ -280,8 +318,17 @@ final class PgQueryBuilder {
                 return last.getNodeCase() == PgQuery.Node.NodeCase.STRING ? last.getString().getSval()
                         : defaultColumnName(n.getAIndirection().getArg());
             }
-            case CASE_EXPR:
+            case CASE_EXPR: {
+                // FigureColnameInternal: a CASE takes the name of its ELSE result when that has one
+                PgQuery.CaseExpr c = n.getCaseExpr();
+                if (c.hasDefresult()) {
+                    String inner = defaultColumnName(c.getDefresult());
+                    if (!inner.equals("?column?")) {
+                        return inner;
+                    }
+                }
                 return "case";
+            }
             case COALESCE_EXPR:
                 return "coalesce";
             case MIN_MAX_EXPR:

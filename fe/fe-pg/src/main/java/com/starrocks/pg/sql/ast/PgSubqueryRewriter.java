@@ -201,7 +201,8 @@ final class PgSubqueryRewriter {
             }
         }
         Expr value = inner.getSelectList().getItems().get(0).getExpr();
-        if (!needsRewrite || kind(value, innerNames) != INNER) {
+        boolean mixedValue = kind(value, innerNames) != INNER;
+        if (!needsRewrite || mixedValue && hasSubquery(value)) {
             return null;
         }
         int number = ++st.subqueryCount;
@@ -210,19 +211,23 @@ final class PgSubqueryRewriter {
         // the inner columns that the correlated conjuncts use become columns of the derived table
         Map<String, Expr> exposed = new LinkedHashMap<>();
         List<Expr> on = new ArrayList<>();
+        Function<Expr, Expr> expose = e -> {
+            if (e instanceof SlotRef ref && isInner(ref, innerNames)) {
+                String key = ref.getQualifiedName().toString().toLowerCase(Locale.ROOT);
+                exposed.putIfAbsent(key, ref);
+                int index = new ArrayList<>(exposed.keySet()).indexOf(key);
+                return new SlotRef(com.starrocks.sql.ast.QualifiedName.of(List.of(alias, "__c" + index)));
+            }
+            return null;
+        };
         for (Expr conjunct : correlated) {
-            on.add(replace(conjunct, e -> {
-                if (e instanceof SlotRef ref && isInner(ref, innerNames)) {
-                    String key = ref.getQualifiedName().toString().toLowerCase(Locale.ROOT);
-                    exposed.putIfAbsent(key, ref);
-                    int index = new ArrayList<>(exposed.keySet()).indexOf(key);
-                    return new SlotRef(com.starrocks.sql.ast.QualifiedName.of(List.of(alias, "__c" + index)));
-                }
-                return null;
-            }));
+            on.add(replace(conjunct, expose));
         }
+        // a value that also reads outer columns is computed outside, from the exposed inner columns; the marker column
+        // keeps "no matching row" a NULL, as it is for the scalar subquery
+        Expr outerValue = mixedValue ? replace(value.clone(), expose) : null;
         List<SelectListItem> items = new ArrayList<>();
-        items.add(new SelectListItem(value, "__v"));
+        items.add(new SelectListItem(mixedValue ? new com.starrocks.sql.ast.expression.IntLiteral(1) : value, "__v"));
         int index = 0;
         for (Expr ref : exposed.values()) {
             items.add(new SelectListItem(ref, "__c" + index++));
@@ -232,7 +237,24 @@ final class PgSubqueryRewriter {
         SubqueryRelation sub = new SubqueryRelation(new QueryStatement(derived));
         sub.setAlias(new TableName(null, alias));
         outer.setRelation(new JoinRelation(JoinOperator.LEFT_OUTER_JOIN, outer.getRelation(), sub, and(on), false));
-        return new SlotRef(com.starrocks.sql.ast.QualifiedName.of(List.of(alias, "__v")));
+        SlotRef result = new SlotRef(com.starrocks.sql.ast.QualifiedName.of(List.of(alias, "__v")));
+        if (!mixedValue) {
+            return result;
+        }
+        return new com.starrocks.sql.ast.expression.CaseExpr(null, List.of(new com.starrocks.sql.ast.expression.CaseWhenClause(
+                new com.starrocks.sql.ast.expression.IsNullPredicate(result, true), outerValue)), null);
+    }
+
+    private static boolean hasSubquery(Expr e) {
+        if (e instanceof Subquery) {
+            return true;
+        }
+        for (Expr child : e.getChildren()) {
+            if (hasSubquery(child)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
