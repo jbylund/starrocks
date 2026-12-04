@@ -1,6 +1,6 @@
 # Round: PostgreSQL JSON functions
 
-Status: active, started 2026-12-04.
+Status: done, 2026-12-04 (items 1 to 5, 8 and 9 done; 6 and 7 not done).
 
 ## Goal
 
@@ -109,4 +109,34 @@ WS3 adds a JSON section to the Postgres differential:
 
 ## Results
 
-(filled in by the coordinator after the merge)
+Merged into `fe-pg` as e4756325439 (WS2) and c66234ba04a (WS3). The checks below ran on the merged build.
+
+| Item | Result |
+|---|---|
+| 1 | Done. `json(b)_to_record(set)` becomes one `CAST(... AS STRUCT<...>)`, or `ARRAY<STRUCT>` plus unnest: a derived table for a literal argument, a lateral unnest for one that reads outer columns. DECIMAL, DATE and TIMESTAMP fields are read as STRING inside the struct and cast outside. |
+| 2 | Done: `->`, `->>`, `#>`, `#>>`, `json(b)_extract_path(_text)`, `col::jsonb`, and keys with spaces, dots, `'` and non-ASCII. Not supported: a key containing `"` (the BE refuses it), and a non-constant path. |
+| 3 | Done: `json(b)_array_elements(_text)` (FROM, lateral, WITH ORDINALITY, select list) and `json(b)_array_length`. |
+| 4 | Done: `json(b)_each(_text)`, `json(b)_object_keys`, `json(b)_typeof`, `?`, `?\|`, `?&`, `@>`, `<@`. `@>` on nested objects is not PG's recursive containment. |
+| 5 | Done: `to_json(b)` of a scalar, `json(b)_agg`, `json(b)_object_agg`. `row_to_json` is not done. |
+| 6, 7 | Not done (stretch). The SQL/JSON items move to the PG 18 round. Correction: `JSON_VALUE`, `JSON_QUERY` and `JSON_EXISTS` are PG 17, not 16. |
+| 8 | Done (WS2). `json[]` text arrays are proper PG array text. JSON results are described as `json` (114) for both `::json` and `::jsonb`. |
+| 9 | Done. `date - date` is an integer. |
+
+**Parse once.** Ten `->>` reads of a VARCHAR column share one `cast(... AS JSON)` (the optimizer hoists it) and do ten lookups; the record form does one cast and no lookups. Neither form parses more than once in a single SELECT. The difference between them has not been measured.
+
+**Differences from PG, documented in the user docs.** Each returns a value or NULL where PG returns something else or raises an error:
+- a duplicate key keeps the first value (PG keeps the last);
+- a non-object input, or a value that does not fit the column type, is NULL in a record (PG raises an error);
+- a non-array input gives no rows (PG raises an error);
+- `->` of a JSON null is SQL NULL;
+- an index read of a scalar document returns the scalar.
+
+| Check | Before | After |
+|---|---|---|
+| PG differential | 52/54 | 113/115: all 61 new JSON cases pass against Postgres 14; the same 2 old failures remain |
+| fe-pg unit tests | 239 | 241, 0 failures |
+| Smoke M3 | 30/30 | 31/31 (adds the psycopg 3 `json[]` regression) |
+| MySQL differential (simple, extended, binary) | 59/59 each | 59/59 each |
+| Corpus replay | 397/414 | 397/414 |
+| Diff guard | ok | ok |
+| Function probe on the toy stack (`~/scratch/fe-pg-toy`) | 30 of 70 forms work, 4 of 24 JSON | 49 of 70, 20 of 24 JSON (left: `jsonb_set`, `jsonb_strip_nulls`, `jsonb_populate_recordset`, `row_to_json`) |
