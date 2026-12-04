@@ -62,7 +62,9 @@ public class PgGoldenTest {
                     }
                     String input = entry.split("\n>>>", 2)[0].strip();
                     String expected = entry.contains("\n>>>") ? entry.split("\n>>>", 2)[1].strip() : "";
-                    String actual = run(input);
+                    // version() embeds the build's version (a constant inlined at compile time), which differs between
+                    // build.sh and a plain Maven build.
+                    String actual = run(input).replaceAll(" on StarRocks [^']*'", " on StarRocks <version>'");
                     if (!actual.equals(expected)) {
                         failures.add(file.getFileName() + ": " + input + "\n  expected: " + expected + "\n  actual:   " + actual);
                     }
