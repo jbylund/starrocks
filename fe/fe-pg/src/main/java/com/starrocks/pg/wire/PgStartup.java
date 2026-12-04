@@ -76,7 +76,7 @@ public final class PgStartup {
             ready = startup(connection, ctx);
         } catch (Throwable t) {
             metrics.startupFailed();
-            LOG.warn("PG connection from {} failed during startup", ctx.getMysqlChannel().getRemoteHostPortString(), t);
+            LOG.warn("PG connection from {} failed during startup", ctx.pgChannel().remoteAddress(), t);
         } finally {
             if (!ready) {
                 ctx.cleanup();
@@ -207,7 +207,7 @@ public final class PgStartup {
                 channel.getRemoteIp());
         if (authFailure.isPresent()) {
             metrics.authFailed();
-            LOG.info("PG login failed for user {} from {}: {}", user, channel.getRemoteHostPortString(),
+            LOG.info("PG login failed for user {} from {}: {}", user, channel.remoteAddress(),
                     authFailure.get());
             return fatal(channel, out, "28P01", "password authentication failed for user \"" + user + "\"");
         }
