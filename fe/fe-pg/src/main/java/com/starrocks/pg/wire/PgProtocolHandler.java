@@ -468,6 +468,16 @@ public final class PgProtocolHandler {
                 writeRowDescription(d.columns(), new short[0]);
             } else if (kind == 'P') {
                 PgSessionImpl.Portal portal = session.portals().get(name);
+                if (portal == null && cursors.exists(name)) {
+                    // a cursor made by SQL DECLARE is a portal: Describe returns its RowDescription
+                    byte[] cursorHeader = cursors.headerOfCursor(name);
+                    if (cursorHeader != null) {
+                        out.bytes(cursorHeader);
+                    } else {
+                        out.begin('n').end();
+                    }
+                    return;
+                }
                 if (portal == null) {
                     failExtended(PgError.error("34000", "portal \"" + name + "\" does not exist"));
                     return;
@@ -591,7 +601,9 @@ public final class PgProtocolHandler {
         if (kind == 'S') {
             session.prepared().remove(name);
         } else if (kind == 'P') {
-            session.portals().remove(name);
+            if (session.portals().remove(name) == null) {
+                cursors.drop(name);
+            }
         } else {
             throw new PgInput.ProtocolViolation("invalid CLOSE message subtype " + kind);
         }
