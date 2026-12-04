@@ -70,7 +70,8 @@ public class PgStatementSplitterTest {
 
     @Test
     public void testLocalStatements() throws Exception {
-        for (String sql : new String[] {"set extra_float_digits = 3", "reset all", "show server_version", "begin", "commit",
+        for (String sql : new String[] {"set extra_float_digits = 3", "reset all", "show server_version",
+                "SHOW TRANSACTION ISOLATION LEVEL", "show   transaction_isolation", "begin", "commit",
                 "rollback", "start transaction", "end", "discard all", "deallocate all"}) {
             List<PgStatement> s = split(sql);
             Assertions.assertEquals(1, s.size(), sql);

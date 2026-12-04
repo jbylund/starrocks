@@ -181,7 +181,8 @@ final class PgQueryBuilder {
             boolean allNull = true;
             for (SelectRelation sel : selects) {
                 List<SelectListItem> items = sel.getSelectList().getItems();
-                allNull &= items.size() == width && items.get(i).getExpr() instanceof com.starrocks.sql.ast.expression.NullLiteral;
+                allNull &= items.size() == width
+                        && items.get(i).getExpr() instanceof com.starrocks.sql.ast.expression.NullLiteral;
             }
             if (allNull) {
                 for (SelectRelation sel : selects) {

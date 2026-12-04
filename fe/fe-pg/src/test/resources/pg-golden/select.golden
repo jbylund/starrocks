@@ -181,10 +181,13 @@ select t.a, (select json_build_object('x', u.b, 'y', t.c) from u where u.k = t.k
 >>> SELECT `t`.`a`, CASE WHEN (`__pg_sq1`.`__v` IS NOT NULL) THEN (json_object('x', `__pg_sq1`.`__c1`, 'y', `t`.`c`)) END AS `json_build_object`
 FROM `t` LEFT OUTER JOIN (SELECT 1 AS `__v`, `u`.`k` AS `__c0`, `u`.`b` AS `__c1`
 FROM `u`) `__pg_sq1` ON (`__pg_sq1`.`__c0` = `t`.`k`) AND (`t`.`flag` != 'n')
-
 ----
 select null as a, 1 as b union all select null, 2
+>>> SELECT CAST(NULL AS VARCHAR(1048576)) AS `a`, 1 AS `b` UNION ALL SELECT CAST(NULL AS VARCHAR(1048576)) AS `?column?`, 2 AS `?column?`
 ----
 select null as a union all select 1
+>>> SELECT NULL AS `a` UNION ALL SELECT 1 AS `?column?`
 ----
 select case when x then 1 else y end, case when x then 1 end, case when x then 1 else 2 end, y::oid, case when x then 1 else y::int end from t
+>>> SELECT CASE WHEN `x` THEN 1 ELSE `y` END AS `y`, CASE WHEN `x` THEN 1 END AS `case`, CASE WHEN `x` THEN 1 ELSE 2 END AS `case`, CAST(`y` AS BIGINT) AS `y`, CASE WHEN `x` THEN 1 ELSE (CAST(`y` AS INT)) END AS `y`
+FROM `t`
