@@ -23,13 +23,15 @@ import java.util.ServiceLoader;
  * the contract types without compile-time dependencies on each other's packages. Each implementation registers
  * itself in {@code fe/fe-pg/src/main/resources/META-INF/services/<interface name>}: WS3 for
  * {@link PgStatementSplitter} and {@link PgStatementDescriber}, WS4 for {@link PgCatalogProvider} and
- * {@link PgSettingsRegistry}. Empty means "not built yet"; callers fall back as their workstream doc says.
+ * {@link PgSettingsRegistry}, WS2 for {@link PgProtocolServer}. Empty means "not built yet"; callers fall back
+ * as their workstream doc says.
  */
 public final class PgServices {
     private static final Optional<PgStatementSplitter> SPLITTER = load(PgStatementSplitter.class);
     private static final Optional<PgStatementDescriber> DESCRIBER = load(PgStatementDescriber.class);
     private static final Optional<PgCatalogProvider> CATALOG = load(PgCatalogProvider.class);
     private static final Optional<PgSettingsRegistry> SETTINGS = load(PgSettingsRegistry.class);
+    private static final Optional<PgProtocolServer> PROTOCOL_SERVER = load(PgProtocolServer.class);
 
     private PgServices() {
     }
@@ -53,5 +55,9 @@ public final class PgServices {
 
     public static Optional<PgSettingsRegistry> settings() {
         return SETTINGS;
+    }
+
+    public static Optional<PgProtocolServer> protocolServer() {
+        return PROTOCOL_SERVER;
     }
 }

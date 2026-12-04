@@ -264,8 +264,11 @@ interface PgStatementDescriber {
 }
 record PgDescription(List<PgType> parameterTypes, List<PgColumn> columns /* null = NoData */) {}
 
+// WS2 provides (PgServer), WS1's main class starts it. PgConfig (coordinator) holds every pg.conf key + default.
+interface PgProtocolServer { void start(PgConfig config) throws IOException; void stop(); }
+
 // Wiring: implementations register in META-INF/services; callers use PgServices.splitter(), describer(),
-// catalog(), settings(), each Optional (empty = that workstream has not landed; fall back).
+// catalog(), settings(), protocolServer(), each Optional (empty = that workstream has not landed; fall back).
 ```
 
 ## Milestones
@@ -323,3 +326,4 @@ M1 comes before the parser and catalog work. It tests the riskiest assumption fi
 - 2026-12-03: Coordinator contract update: `PgTypes` filled in from the WS2 table (plus `builtins()`, `byName`, `elementOid`, `typmod`), so WS2, WS3 and WS4 don't wait on each other for OIDs. Added `PgSessionCarrier`, `PgSession.settingValues()`, `PgSettingsRegistry`/`PgSetting`, `PgStatementDescriber`/`PgDescription`/`PgColumn`, and `PgServices`, a `ServiceLoader` locator, so workstreams call each other only through `com.starrocks.pg.api`.
 - 2026-12-03: WS3 spike chose libpg_query (JNI) over ANTLR; see [ws3-parser-spike.md](ws3-parser-spike.md). The prebuilt natives for linux-x86_64, linux-aarch64 and macos-aarch64 are checked into fe-pg, built by a script in the module; the owner may revisit this in review.
 - 2026-12-03: Builds run in the `starrocks/dev-env-ubuntu` image against public Maven repositories.
+- 2026-12-03: Added `PgConfig` (every `pg.conf` key with its default, in one coordinator-owned class) and `PgProtocolServer`, so WS1's main class starts WS2's listener through `PgServices` with no shared file. The compat import rule exempts `com.starrocks.pg.api`, `com.starrocks.pg.compat` and `com.starrocks.pg.wire.adapter`, the WS2 package for classes that must subclass core types (`PgConnectContext`, `PgChannel`). AST, type and `com.starrocks.catalog` data classes, plus `ConnectContext` and `SessionVariable`, may be used anywhere.
