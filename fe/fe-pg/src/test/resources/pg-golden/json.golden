@@ -1,0 +1,85 @@
+select body ->> 'name', body -> 'n', body #>> '{a,b}', body #> '{a,0}' from docs
+>>> SELECT get_json_string(`body`, '$."name"') AS `?column?`, json_query(`body`, '$."n"') AS `?column?`, get_json_string(`body`, '$."a"."b"') AS `?column?`, json_query(`body`, '$."a"[0]') AS `?column?`
+FROM `docs`
+----
+select body -> 'tags' -> -1, body ->> -2, body #>> '{items,-1,name}' from docs
+>>> SELECT json_query(json_query(`body`, '$."tags"'), if(((json_length(json_query(`body`, '$."tags"'))) + -1) < 0, NULL, concat('$[', CAST(((json_length(json_query(`body`, '$."tags"'))) + -1) AS VARCHAR(1048576)), ']'))) AS `?column?`, get_json_string(`body`, if(((json_length(`body`)) + -2) < 0, NULL, concat('$[', CAST(((json_length(`body`)) + -2) AS VARCHAR(1048576)), ']'))) AS `?column?`, get_json_string(`body`, if(((json_length(json_query(`body`, '$."items"'))) + -1) < 0, NULL, concat('$."items"[', CAST(((json_length(json_query(`body`, '$."items"'))) + -1) AS VARCHAR(1048576)), ']."name"'))) AS `?column?`
+FROM `docs`
+----
+select body ->> 'a b', body ->> 'd.e', body ->> 'é', body_text::jsonb ->> 'k' from docs
+>>> SELECT get_json_string(`body`, '$."a b"') AS `?column?`, get_json_string(`body`, '$."d.e"') AS `?column?`, get_json_string(`body`, '$."é"') AS `?column?`, get_json_string(CAST(`body_text` AS JSON), '$."k"') AS `?column?`
+FROM `docs`
+----
+select jsonb_extract_path_text(body, 'a', '0'), json_extract_path(body, 'a') from docs
+>>> SELECT get_json_string(`body`, '$."a"[0]') AS `jsonb_extract_path_text`, json_query(`body`, '$."a"') AS `json_extract_path`
+FROM `docs`
+----
+select (body ->> 'n')::int, (body ->> 'p')::numeric(10,2), (body ->> 'd')::date from docs
+>>> SELECT CAST((get_json_string(`body`, '$."n"')) AS INT) AS `int4`, CAST((get_json_string(`body`, '$."p"')) AS DECIMAL64(10,2)) AS `numeric`, CAST((get_json_string(`body`, '$."d"')) AS DATE) AS `date`
+FROM `docs`
+----
+select * from jsonb_to_record('{"a":1}'::jsonb) as t(a int, b text)
+>>> SELECT *
+FROM (SELECT `t`.`__pg_rec`.`a` AS `a`, `t`.`__pg_rec`.`b` AS `b`
+FROM TABLE(unnest([CAST((CAST('{"a":1}' AS JSON)) AS struct<`a` int(11), `b` varchar(1048576)>)])) t(`__pg_rec`)) `t`
+----
+select a, d, c from jsonb_to_record('{"a":1}') as t(a int, d date, c numeric(5,2))
+>>> SELECT `a`, `d`, `c`
+FROM (SELECT `t`.`__pg_rec`.`a` AS `a`, CAST((`t`.`__pg_rec`.`d`) AS DATE) AS `d`, CAST((`t`.`__pg_rec`.`c`) AS DECIMAL64(5,2)) AS `c`
+FROM TABLE(unnest([CAST((CAST('{"a":1}' AS JSON)) AS struct<`a` int(11), `d` varchar(1048576), `c` varchar(1048576)>)])) t(`__pg_rec`)) `t`
+----
+select d.id, t.id, t.name from docs d cross join lateral jsonb_to_recordset(d.body -> 'items') as t(id int, name text)
+>>> SELECT `d`.`id`, `t`.`__pg_rec`.`id` AS `id`, `t`.`__pg_rec`.`name` AS `name`
+FROM `docs` AS `d` CROSS JOIN LATERAL unnest(CAST((json_query(`d`.`body`, '$."items"')) AS ARRAY<struct<`id` int(11), `name` varchar(1048576)>>)) t(`__pg_rec`)
+----
+select d.id, t.v from docs d, json_to_record(d.body) as t(v jsonb)
+>>> SELECT `d`.`id`, `t`.`__pg_rec`.`v` AS `v`
+FROM `docs` AS `d` , LATERAL unnest([CAST(`d`.`body` AS struct<`v` json>)]) t(`__pg_rec`)
+----
+select e from jsonb_array_elements('[1,2]'::jsonb) as e
+>>> SELECT `e`.`value` AS `e`
+FROM TABLE(unnest(CAST((CAST('[1,2]' AS JSON)) AS ARRAY<JSON>))) e(`value`)
+----
+select d.id, e ->> 'name' from docs d cross join lateral jsonb_array_elements(d.body -> 'items') as e
+>>> SELECT `d`.`id`, get_json_string(`e`.`value`, '$."name"') AS `?column?`
+FROM `docs` AS `d` CROSS JOIN LATERAL unnest(CAST((json_query(`d`.`body`, '$."items"')) AS ARRAY<JSON>)) e(`value`)
+----
+select d.id, e.value, e.ord from docs d, jsonb_array_elements(d.body -> 'items') with ordinality as e(value, ord)
+>>> SELECT `d`.`id`, `e`.`value`, `e`.`ord`
+FROM `docs` AS `d` , LATERAL unnest(CAST((json_query(`d`.`body`, '$."items"')) AS ARRAY<JSON>),array_generate(1, array_length(CAST((json_query(`d`.`body`, '$."items"')) AS ARRAY<JSON>)))) e(`value`,`ord`)
+----
+select jsonb_array_elements_text(body -> 'tags'), jsonb_array_length(body -> 'tags') from docs
+>>> SELECT `__pg_f1`.`unnest` AS `jsonb_array_elements_text`, json_length(json_query(`body`, '$."tags"')) AS `jsonb_array_length`
+FROM `docs` CROSS JOIN LATERAL unnest(CAST((json_query(`body`, '$."tags"')) AS ARRAY<VARCHAR(1048576)>)) __pg_f1(`unnest`)
+----
+select * from jsonb_each('{"a":1}'::jsonb)
+>>> SELECT *
+FROM (SELECT `jsonb_each`.`__pg_rec` AS `key`, json_query(CAST('{"a":1}' AS JSON), concat('$."', `jsonb_each`.`__pg_rec`, '"')) AS `value`
+FROM TABLE(unnest(CAST((json_keys(CAST('{"a":1}' AS JSON))) AS ARRAY<VARCHAR(1048576)>))) jsonb_each(`__pg_rec`)) `jsonb_each`
+----
+select d.id, k, v from docs d cross join lateral jsonb_each_text(d.body) as e(k, v)
+>>> SELECT `d`.`id`, `e`.`__pg_rec` AS `k`, get_json_string(`d`.`body`, concat('$."', `e`.`__pg_rec`, '"')) AS `v`
+FROM `docs` AS `d` CROSS JOIN LATERAL unnest(CAST((json_keys(`d`.`body`)) AS ARRAY<VARCHAR(1048576)>)) e(`__pg_rec`)
+----
+select jsonb_object_keys(body), jsonb_typeof(body -> 'a') from docs
+>>> SELECT `__pg_f1`.`unnest` AS `jsonb_object_keys`, if((json_query(`body`, '$."a"')) IS NULL, NULL, CASE (substr(CAST((json_query(`body`, '$."a"')) AS VARCHAR(1048576)), 1, 1)) WHEN '{' THEN 'object' WHEN '[' THEN 'array' ELSE (CASE (CAST((json_query(`body`, '$."a"')) AS VARCHAR(1048576))) WHEN 'null' THEN 'null' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' ELSE (if((CAST((json_query(`body`, '$."a"')) AS VARCHAR(1048576))) REGEXP '^-?[0-9]', 'number', 'string')) END) END) AS `jsonb_typeof`
+FROM `docs` CROSS JOIN LATERAL unnest(CAST((json_keys(`body`)) AS ARRAY<VARCHAR(1048576)>)) __pg_f1(`unnest`)
+----
+select body ? 'a', body ?| array['a','b'], body ?& array['a','b'] from docs
+>>> SELECT (json_exists(`body`, '$."a"')) OR (json_contains(`body`, json_query(json_array('a'), '$[0]'))) AS `?column?`, ((json_exists(`body`, '$."a"')) OR (json_contains(`body`, json_query(json_array('a'), '$[0]')))) OR ((json_exists(`body`, '$."b"')) OR (json_contains(`body`, json_query(json_array('b'), '$[0]')))) AS `?column?`, ((json_exists(`body`, '$."a"')) OR (json_contains(`body`, json_query(json_array('a'), '$[0]')))) AND ((json_exists(`body`, '$."b"')) OR (json_contains(`body`, json_query(json_array('b'), '$[0]')))) AS `?column?`
+FROM `docs`
+----
+select body @> '{"a":1}'::jsonb, '{"a":1}'::jsonb <@ body, array[1,2] @> array[1] from docs
+>>> SELECT json_contains(`body`, CAST('{"a":1}' AS JSON)) AS `?column?`, json_contains(`body`, CAST('{"a":1}' AS JSON)) AS `?column?`, array_contains_all([1, 2], [1]) AS `?column?`
+FROM `docs`
+----
+select to_jsonb(5), to_json('x'::text), jsonb_build_array(1, 'a')
+>>> SELECT if(5 IS NULL, NULL, json_query(json_array(5), '$[0]')) AS `to_jsonb`, if((CAST('x' AS VARCHAR(1048576))) IS NULL, NULL, json_query(json_array(CAST('x' AS VARCHAR(1048576))), '$[0]')) AS `to_json`, json_array(1, 'a') AS `jsonb_build_array`
+----
+select jsonb_agg(x order by y), json_object_agg(k, v) from t
+>>> SELECT parse_json(concat('[', array_join(array_agg(substr(CAST((json_object('k', `x`)) AS VARCHAR(1048576)), 7, (length(CAST((json_object('k', `x`)) AS VARCHAR(1048576)))) - 7) ORDER BY `y` ASC NULLS LAST), ','), ']')) AS `jsonb_agg`, parse_json(concat('{', array_join(array_agg(concat(substr(CAST((json_object('k', CAST(`k` AS VARCHAR(1048576)))) AS VARCHAR(1048576)), 7, (length(CAST((json_object('k', CAST(`k` AS VARCHAR(1048576)))) AS VARCHAR(1048576)))) - 7), ':', substr(CAST((json_object('k', `v`)) AS VARCHAR(1048576)), 7, (length(CAST((json_object('k', `v`)) AS VARCHAR(1048576)))) - 7))), ','), '}')) AS `json_object_agg`
+FROM `t`
+----
+select d1 - d2, (d1 - d2) + 1, x - 1 from t
+>>> SELECT `d1` - `d2` AS `?column?`, (`d1` - `d2`) + 1 AS `?column?`, `x` - 1 AS `?column?`
+FROM `t`

@@ -60,6 +60,8 @@ public final class PgStatementBuilders {
         Set<Integer> intDivide = new HashSet<>();
         Set<Integer> roundCasts = new HashSet<>();
         Map<Integer, com.starrocks.type.Type> arrayTypes = new HashMap<>();
+        Set<Integer> jsonContains = new HashSet<>();
+        Set<Integer> dateDiffs = new HashSet<>();
         PgBuildState state = new PgBuildState(session, sqlMode, intDivide, roundCasts);
         StatementBase statement = state.statements.build(node, text);
         Built first = new Built(statement, state.maxParam, state.parameterParents);
@@ -70,6 +72,8 @@ public final class PgStatementBuilders {
         for (int round = 0; round < MAX_ROUNDS; round++) {
             PgBuildState probe = new PgBuildState(session, sqlMode, new HashSet<>(intDivide), new HashSet<>(roundCasts));
             probe.arrayTypes.putAll(arrayTypes);
+            probe.jsonContains.addAll(jsonContains);
+            probe.dateDiffs.addAll(dateDiffs);
             StatementBase copy = probe.statements.build(node, text);
             boolean failed = false;
             try {
@@ -84,6 +88,20 @@ public final class PgStatementBuilders {
                         : c.predicate().getChild(1);
                 if (!arrayTypes.containsKey(i) && other.getType() != null && other.getType().isArrayType()) {
                     arrayTypes.put(i, other.getType());
+                    changed = true;
+                }
+            }
+            for (int i = 0; i < probe.containments.size(); i++) {
+                com.starrocks.sql.ast.expression.FunctionCallExpr c = probe.containments.get(i);
+                if (!jsonContains.contains(i) && (isJson(c.getChild(0)) || isJson(c.getChild(1)))) {
+                    jsonContains.add(i);
+                    changed = true;
+                }
+            }
+            for (int i = 0; i < probe.subtractions.size(); i++) {
+                ArithmeticExpr d = probe.subtractions.get(i);
+                if (!dateDiffs.contains(i) && d.getChildren().size() == 2 && isDate(d.getChild(0)) && isDate(d.getChild(1))) {
+                    dateDiffs.add(i);
                     changed = true;
                 }
             }
@@ -112,13 +130,24 @@ public final class PgStatementBuilders {
                 break;
             }
         }
-        if (intDivide.isEmpty() && roundCasts.isEmpty() && arrayTypes.isEmpty()) {
+        if (intDivide.isEmpty() && roundCasts.isEmpty() && arrayTypes.isEmpty() && jsonContains.isEmpty()
+                && dateDiffs.isEmpty()) {
             return first;
         }
         PgBuildState last = new PgBuildState(session, sqlMode, intDivide, roundCasts);
         last.arrayTypes.putAll(arrayTypes);
+        last.jsonContains.addAll(jsonContains);
+        last.dateDiffs.addAll(dateDiffs);
         StatementBase rebuilt = last.statements.build(node, text);
         return new Built(rebuilt, last.maxParam, last.parameterParents);
+    }
+
+    private static boolean isJson(com.starrocks.sql.ast.expression.Expr e) {
+        return e.getType() != null && e.getType().isJsonType();
+    }
+
+    private static boolean isDate(com.starrocks.sql.ast.expression.Expr e) {
+        return e.getType() != null && e.getType().isDate();
     }
 
     /** The part of a statement to analyze for types: a view or CREATE TABLE AS is analyzed through its query. */

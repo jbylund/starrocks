@@ -289,9 +289,15 @@ final class PgQueryBuilder {
             List<PgQuery.Node> fields = val.getColumnRef().getFieldsList();
             if (fields.get(fields.size() - 1).getNodeCase() == PgQuery.Node.NodeCase.A_STAR) {
                 if (fields.size() == 1) {
+                    if (!st.records.isEmpty()) {
+                        throw PgParsingException.unsupported("SELECT * next to a lateral JSON record");
+                    }
                     return new SelectListItem((TableName) null);
                 }
                 List<String> parts = PgExprBuilder.names(fields.subList(0, fields.size() - 1));
+                if (parts.size() == 1 && st.records.containsKey(parts.get(0).toLowerCase(Locale.ROOT))) {
+                    throw PgParsingException.unsupported("SELECT " + parts.get(0) + ".* on a lateral JSON record");
+                }
                 return new SelectListItem(tableName(parts));
             }
         }
@@ -304,8 +310,15 @@ final class PgQueryBuilder {
                 st.zeroBased.add(alias.toLowerCase(java.util.Locale.ROOT));
             }
         }
-        if (alias.isEmpty() && val.getNodeCase() != PgQuery.Node.NodeCase.COLUMN_REF) {
+        if (alias.isEmpty() && (val.getNodeCase() != PgQuery.Node.NodeCase.COLUMN_REF
+                || !(expr instanceof com.starrocks.sql.ast.expression.SlotRef slot)
+                || !slot.getColumnName().equalsIgnoreCase(defaultColumnName(val)))) {
             alias = defaultColumnName(val);
+        }
+        if (alias.isEmpty() && val.getNodeCase() == PgQuery.Node.NodeCase.COLUMN_REF
+                && val.getColumnRef().getFieldsCount() == 1 && st.scalarAliases.containsKey(
+                PgExprBuilder.names(val.getColumnRef().getFieldsList()).get(0).toLowerCase(Locale.ROOT))) {
+            alias = PgExprBuilder.names(val.getColumnRef().getFieldsList()).get(0);
         }
         return new SelectListItem(expr, alias.isEmpty() ? null : alias);
     }
@@ -578,9 +591,17 @@ final class PgQueryBuilder {
         Relation result = relation(items.get(0));
         for (int i = 1; i < items.size(); i++) {
             Relation next = relation(items.get(i));
-            result = new JoinRelation(null, result, next, null, isLateral(items.get(i)));
+            result = new JoinRelation(null, result, next, null, lateral(items.get(i), next));
         }
         return normalizeStandaloneFunction(result);
+    }
+
+    /** Relations that are derived tables of a JSON function whose argument has no outer reference: never lateral. */
+    private final java.util.Set<Relation> standaloneJson = java.util.Collections.newSetFromMap(
+            new java.util.IdentityHashMap<>());
+
+    private boolean lateral(PgQuery.Node n, Relation relation) {
+        return relation instanceof TableFunctionRelation || isLateral(n) && !standaloneJson.contains(relation);
     }
 
     private static boolean isLateral(PgQuery.Node n) {
@@ -629,7 +650,7 @@ final class PgQueryBuilder {
                 op = j.hasQuals() || j.getUsingClauseCount() > 0 ? JoinOperator.INNER_JOIN : JoinOperator.CROSS_JOIN;
         }
         Expr on = j.hasQuals() ? st.exprs.build(j.getQuals()) : null;
-        JoinRelation join = new JoinRelation(op, left, right, on, isLateral(j.getRarg()));
+        JoinRelation join = new JoinRelation(op, left, right, on, lateral(j.getRarg(), right));
         if (j.getUsingClauseCount() > 0) {
             join.setUsingColNames(PgExprBuilder.names(j.getUsingClauseList()));
         }
@@ -675,6 +696,9 @@ final class PgQueryBuilder {
                 ? PgExprBuilder.names(r.getAlias().getColnamesList()) : null;
         String aliasName = r.hasAlias() && !r.getAlias().getAliasname().isEmpty() ? r.getAlias().getAliasname()
                 : functionName;
+        if (PgJson.isRangeFunction(functionName)) {
+            return jsonRangeFunction(r, call.getFuncCall(), functionName, aliasName, aliasColumns);
+        }
         if (functionName.equals("_pg_expandarray") || r.getOrdinality() && functionName.equals("unnest")) {
             // an array with the position of each element: unnest(arr, array_generate(1, array_length(arr)))
             if (call.getFuncCall().getArgsCount() != 1) {
@@ -727,6 +751,103 @@ final class PgQueryBuilder {
             rel.setAlias(new TableName(null, PgFunctions.lastName(call.getFuncCall())));
         }
         return rel;
+    }
+
+    /**
+     * The JSON set-returning functions in FROM. A record function reads its fields from one struct cast; a relation
+     * whose argument has no column reference is a derived table with the fields as columns, and one that has is a lateral
+     * unnest whose columns are reads of the unnested value (recorded in {@code st.records}).
+     */
+    private Relation jsonRangeFunction(PgQuery.RangeFunction r, PgQuery.FuncCall call, String functionName, String aliasName,
+                                       List<String> aliasColumns) {
+        List<Expr> args = st.exprs.buildAll(call.getArgsList());
+        args.set(0, PgJson.json(args.get(0)));
+        boolean ordinality = r.getOrdinality();
+        String slot = PgJson.RECORD_COLUMN;
+        Expr unnest;
+        Map<String, Expr> columns = new LinkedHashMap<>();
+        Expr source = PgJson.structSlot(aliasName);
+        if (functionName.endsWith("_to_record") || functionName.endsWith("_to_recordset")) {
+            if (r.getColdeflistCount() == 0) {
+                throw PgParsingException.unsupported(functionName + "() without a column definition list");
+            }
+            List<PgJson.Field> fields = PgJson.fields(r.getColdeflistList());
+            Expr cast = new com.starrocks.sql.ast.expression.CastExpr(new com.starrocks.sql.ast.expression.TypeDef(
+                    functionName.endsWith("_to_record") ? PgJson.struct(fields)
+                            : new com.starrocks.type.ArrayType(PgJson.struct(fields))), args.get(0));
+            unnest = new FunctionCallExpr("unnest", new ArrayList<>(List.of(functionName.endsWith("_to_record")
+                    ? new com.starrocks.sql.ast.expression.ArrayExpr(null, new ArrayList<>(List.of(cast))) : cast)));
+            for (PgJson.Field f : fields) {
+                columns.put(f.name(), PgJson.fieldRead(source, f));
+            }
+        } else if (functionName.endsWith("_each") || functionName.endsWith("_each_text")) {
+            Expr keys = new com.starrocks.sql.ast.expression.CastExpr(new com.starrocks.sql.ast.expression.TypeDef(
+                    new com.starrocks.type.ArrayType(com.starrocks.type.StringType.STRING)),
+                    new FunctionCallExpr("json_keys", new ArrayList<>(List.of(args.get(0)))));
+            unnest = new FunctionCallExpr("unnest", new ArrayList<>(List.of(keys)));
+            Expr path = new FunctionCallExpr("concat", new ArrayList<>(List.of(new StringLiteral("$.\""), source.clone(),
+                    new StringLiteral("\""))));
+            boolean text = functionName.endsWith("_text");
+            columns.put("key", source.clone());
+            columns.put("value", new FunctionCallExpr(text ? "get_json_string" : "json_query",
+                    new ArrayList<>(List.of(args.get(0).clone(), path))));
+        } else {
+            boolean text = functionName.endsWith("_text");
+            Expr array = functionName.contains("object_keys")
+                    ? new com.starrocks.sql.ast.expression.CastExpr(new com.starrocks.sql.ast.expression.TypeDef(
+                            new com.starrocks.type.ArrayType(com.starrocks.type.StringType.STRING)),
+                            new FunctionCallExpr("json_keys", new ArrayList<>(List.of(args.get(0)))))
+                    : PgJson.elementArray(args.get(0), text);
+            if (ordinality) {
+                unnest = new FunctionCallExpr("unnest", new ArrayList<>(List.of(array, new FunctionCallExpr(
+                        "array_generate", new ArrayList<>(List.of(new IntLiteral(1), new FunctionCallExpr("array_length",
+                                new ArrayList<>(List.of(array.clone())))))))));
+                columns.put(functionName.contains("object_keys") ? functionName : "value", null);
+                columns.put("ordinality", null);
+            } else {
+                unnest = new FunctionCallExpr("unnest", new ArrayList<>(List.of(array)));
+                columns.put(functionName.contains("object_keys") ? functionName : "value", null);
+            }
+        }
+        boolean direct = columns.containsValue(null);
+        TableFunctionRelation rel = new TableFunctionRelation((FunctionCallExpr) unnest);
+        rel.setAlias(new TableName(null, aliasName));
+        List<String> names = new ArrayList<>(columns.keySet());
+        if (aliasColumns != null && !direct) {
+            for (int i = 0; i < aliasColumns.size() && i < names.size(); i++) {
+                Expr read = columns.remove(names.get(i));
+                columns.put(aliasColumns.get(i), read);
+            }
+        }
+        if (direct) {
+            // the unnested values are the columns themselves; a single column takes the alias as its name, as in PG
+            List<String> out = aliasColumns != null ? aliasColumns : names;
+            if (aliasColumns == null && functionName.contains("object_keys") && r.hasAlias()
+                    && !r.getAlias().getAliasname().isEmpty()) {
+                out = List.of(r.getAlias().getAliasname());   // a function without an OUT column takes the alias as its name
+            }
+            rel.setColumnOutputNames(out);
+            if (out.size() == 1) {
+                // PG lets the table alias stand for the single column: SELECT e FROM jsonb_array_elements(x) AS e
+                st.scalarAliases.put(aliasName.toLowerCase(Locale.ROOT), out.get(0));
+            }
+            return rel;
+        }
+        rel.setColumnOutputNames(List.of(slot));
+        if (PgJson.referencesColumns(args.get(0))) {
+            st.records.put(aliasName.toLowerCase(Locale.ROOT), columns);
+            return rel;
+        }
+        List<SelectListItem> items = new ArrayList<>();
+        for (Map.Entry<String, Expr> e : columns.entrySet()) {
+            items.add(new SelectListItem(e.getValue(), e.getKey()));
+        }
+        SelectRelation select = new SelectRelation(new SelectList(items, false), normalizeStandaloneFunction(rel), null,
+                null, null);
+        SubqueryRelation sub = new SubqueryRelation(new QueryStatement(select));
+        sub.setAlias(new TableName(null, aliasName));
+        standaloneJson.add(sub);
+        return sub;
     }
 
     /** StarRocks takes a table function only on the right of a lateral join; a lone one gets a one-row input. */
