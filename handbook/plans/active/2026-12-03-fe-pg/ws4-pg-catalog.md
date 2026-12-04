@@ -14,7 +14,7 @@ Make PG drivers and schema browsers find the `pg_catalog`, `information_schema`,
 
 **Done when** each of these passes on the `fe-pg` branch, checked by a test, not by hand:
 
-- [ ] The normalized corpus of startup and introspection queries for every client in the [WS5 matrix](ws5-testing-upstream-ci.md#client-matrix) is checked in, with the ranked relation, column and function list.
+- [x] The normalized corpus of startup and introspection queries for every client in the [WS5 matrix](ws5-testing-upstream-ci.md#client-matrix) is checked in, with the ranked relation, column and function list. Recorded 2026-12-03: psql (14 and 18), pgJDBC 42.7.15, psycopg 3, psycopg2 and SQLAlchemy (both drivers) in `fe/fe-pg/src/test/resources/pg-corpus/`. DBeaver, Metabase, Grafana and pgx are `deferred` for this phase, as agreed with the project owner; the item needs them when they are un-deferred.
 - [ ] Unit tests for `PgCatalogProvider` cover each relation built: column names and types match Postgres 14, hints limit the rows built, and rows are filtered by privilege for a non-admin user.
 - [ ] OIDs for the same object are the same on every FE in the test cluster, and survive an FE restart.
 - [ ] `SET`, `SHOW`, `current_setting()` and `pg_settings` agree, and `ParameterStatus` values come from the same registry.
@@ -117,7 +117,9 @@ One registry backs `SET`, `RESET`, `SHOW`, `SHOW ALL`, `current_setting`, `pg_se
 
 ## Tasks
 
-- [ ] Startup and introspection corpus from the client matrix
+- [x] Startup and introspection corpus for psql, psycopg 3, psycopg2 and SQLAlchemy (`fe/fe-pg/src/test/resources/pg-corpus/`)
+- [x] Corpus for pgJDBC
+- [ ] Corpus for DBeaver, Metabase, Grafana and pgx (`deferred`)
 - [ ] Relation framework: typed `ValuesRelation` builder, hints, session cache, row cap
 - [ ] `pg_namespace`, `pg_class`, `pg_attribute`, `pg_type`, `pg_database`
 - [ ] Remaining relations from the table, in corpus order
@@ -135,10 +137,18 @@ One registry backs `SET`, `RESET`, `SHOW`, `SHOW ALL`, `current_setting`, `pg_se
 
 ## Open questions
 
-- [ ] Should views and materialized views both appear in `pg_class`, as `relkind` `v` and `m`?
-- [ ] Are external catalogs in v1 scope for `pg_attribute`, given the metastore cost?
-- [ ] Should `public` map to a real StarRocks database or be an empty alias?
+- [x] Should views and materialized views both appear in `pg_class`, as `relkind` `v` and `m`? Yes; see the Decision Log.
+- [ ] Are external catalogs in v1 scope for `pg_attribute`, given the metastore cost? The corpus gives cost evidence only (see the Decision Log); the scope call is still open.
+- [x] Should `public` map to a real StarRocks database or be an empty alias? An alias that always exists; see the Decision Log.
 
 ## Decision Log
 
 - 2026-12-03: Added `PgCatalogHints` to `resolveRelation` so catalog rows are built only for objects a query can match.
+- 2026-12-03: Recorded the corpus against stock Postgres 14.25 with `log_statement=all`. Covered: psql 14 and 18 (meta-commands and tab completion), pgJDBC 42.7.15, psycopg 3.3.9, psycopg2 2.9.13, SQLAlchemy 2.0.58 with the `psycopg` and `psycopg2` drivers. 414 distinct statements: psql 110, pgJDBC 114, SQLAlchemy 136, psycopg 3 30, psycopg2 24. `ranking.md` has the ranked backlog; the recording scripts are in `pg-corpus/record/` and re-record with `run_all.sh`.
+- 2026-12-03: pgJDBC 42.7.15 recorded (default and `preferQueryMode=simple`): 114 statements, 89 touching the catalog. The first attempt was blocked because the sr-dev Maven could not download the driver; the cached jar was used instead (it must sit under the scratch tree, which is all the container mounts). `getSuperTables` and `getAttributes` are not implemented by the driver, so they are not in the corpus. pgJDBC's startup parameters (`extra_float_digits`, `DateStyle`, `application_name`, `client_encoding`) are not statements and are not in the log; WS2 and the settings registry must take them from the pgJDBC docs.
+- 2026-12-03: DBeaver, Metabase, Grafana and pgx are `deferred` for the corpus, as agreed with the project owner.
+- 2026-12-03: Corpus SQL is stored as the client sent it, not rewritten. Oid literals (`WHERE c.oid = '16387'`) refer to the oids on the recording server, so the replay suite compares column names and types, not rows. Result types are recorded by `pg_type.typname`.
+- 2026-12-03: Answer to the `relkind` `m` question: yes, `pg_class` must be able to return `m`. psql filters on `'m'` in `\dt`-family listings and tab completion (`relkind IN ('r','S','v','m','f','p')`, 23 statements), and SQLAlchemy asks for `relkind = 'm'` in `get_materialized_view_names` and includes `'m'` in `has_table`, `get_columns` and reflection (32 statements). Emit `v` for views and `m` for materialized views; a client that filters on `m` and finds none still works.
+- 2026-12-03: Answer to the `public` question: make `public` an alias that always exists in `pg_namespace`. 56 corpus statements (psql 20, SQLAlchemy 36; pgJDBC not counted) use `'public'`, `current_schema()` or `pg_table_is_visible()` to resolve unqualified names, and `search_path` starts as `"$user", public`. How the alias resolves to a StarRocks database is a WS3/WS4 design call; the corpus only shows that it must exist.
+- 2026-12-03: External-catalog evidence, not a decision: 68 of 177 corpus statements on `pg_class` (psql 32 of 54, pgJDBC 19 of 33, SQLAlchemy 17 of 90) carry no `relname`, `oid`, `nspname` or `relnamespace` predicate, so `PgCatalogHints` cannot narrow them (psql listing meta-commands and tab completion, SQLAlchemy bulk reflection). Every listing on an external catalog would pay a metastore call per table, so the row cap and the session cache are needed even in v1; whether external catalogs get `pg_attribute` is left open.
+- 2026-12-03: Build order from the ranking: `pg_type`, `pg_class`, `pg_namespace`, `pg_attribute`, `pg_constraint`, `pg_description`, `pg_index`, `pg_attrdef`, `pg_am` and `pg_collation` are needed by both psql and SQLAlchemy; `pg_database`, `pg_roles`, `pg_proc` (`\df`) and `pg_settings` follow. The empty relations in the table above (`pg_inherits`, `pg_enum`, `pg_extension`) are confirmed, and the corpus adds `pg_sequence`, `pg_opclass`, `pg_policy`, `pg_publication`, `pg_publication_rel`, `pg_statistic_ext`, `pg_depend`, `pg_trigger`, `pg_collation` and `pg_auth_members` to the empty-with-correct-columns list. No corpus statement reads an `information_schema` relation; psql only excludes the `information_schema` namespace by name, so `pg_namespace` must list it (and `pg_catalog`).
