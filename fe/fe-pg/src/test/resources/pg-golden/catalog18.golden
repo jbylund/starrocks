@@ -1,0 +1,7 @@
+select (select string_agg(attname, ', ') from pg_catalog.generate_series(0, pg_catalog.array_upper(pr.prattrs::pg_catalog.int2[], 1)) s, pg_catalog.pg_attribute where attrelid = pr.prrelid and attnum = prattrs[s]) from pg_publication_rel pr
+>>> SELECT array_join(array_filter((SELECT array_agg(`attname`) AS `__v`
+FROM ((VALUES)) `pg_attribute`
+WHERE `attrelid` = `pr`.`prrelid`), array_map(__pg_k -> array_contains(`pr`.`prattrs`, `__pg_k`), (SELECT array_agg(`attnum`) AS `__k`
+FROM ((VALUES)) `pg_attribute`
+WHERE `attrelid` = `pr`.`prrelid`))), ', ') AS `string_agg`
+FROM ((VALUES)) `pr`

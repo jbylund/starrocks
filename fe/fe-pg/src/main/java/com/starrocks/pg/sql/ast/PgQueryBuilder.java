@@ -254,6 +254,11 @@ final class PgQueryBuilder {
         Expr where = s.hasWhereClause() ? st.exprs.build(s.getWhereClause()) : null;
         GroupByClause groupBy = groupBy(s);
         Expr having = s.hasHavingClause() ? st.exprs.build(s.getHavingClause()) : null;
+        Expr[] positioned = positionLookup(from, where, items);
+        if (positioned != null) {
+            from = ((JoinRelation) from).getLeft();
+            where = positioned[0];
+        }
         return new PgSubqueryRewriter(st).rewrite(new SelectRelation(new SelectList(items, distinct), from, where, groupBy,
                 having));
     }
@@ -321,6 +326,100 @@ final class PgQueryBuilder {
             alias = PgExprBuilder.names(val.getColumnRef().getFieldsList()).get(0);
         }
         return new SelectListItem(expr, alias.isEmpty() ? null : alias);
+    }
+
+    /**
+     * {@code FROM generate_series(0, array_upper(arr, 1)) s, rel WHERE rel.col = arr[s]}, the psql 18 publication query, has
+     * an outer reference in the arguments of its table function, which StarRocks does not take inside a subquery. When
+     * {@code s} is used only to pick {@code arr[s]}, the position is dropped and the test becomes
+     * {@code array_contains(arr, rel.col)}; the rows are the same, and aggregates over them lose the array order.
+     *
+     * @return the new WHERE clause in a one-element array, or null when the pattern does not match
+     */
+    private Expr[] positionLookup(Relation from, Expr where, List<SelectListItem> items) {
+        if (!(from instanceof JoinRelation join) || !(join.getRight() instanceof TableFunctionRelation function)
+                || join.getLeft() instanceof TableFunctionRelation || where == null
+                || !"generate_series".equalsIgnoreCase(function.getFunctionName().getFunction())
+                || function.getColumnOutputNames() == null || function.getColumnOutputNames().size() != 1) {
+            return null;
+        }
+        String position = function.getColumnOutputNames().get(0);
+        List<Expr> conjuncts = new ArrayList<>();
+        splitAnd(where, conjuncts);
+        int found = -1;
+        for (int i = 0; i < conjuncts.size(); i++) {
+            Expr c = conjuncts.get(i);
+            if (c instanceof com.starrocks.sql.ast.expression.BinaryPredicate b
+                    && b.getOp() == com.starrocks.sql.ast.expression.BinaryType.EQ
+                    && b.getChild(1) instanceof com.starrocks.sql.ast.expression.CollectionElementExpr
+                    && usesColumn(b.getChild(1).getChild(1), position) && !usesColumn(b.getChild(1).getChild(0), position)) {
+                found = i;
+            } else if (usesColumn(c, position)) {
+                return null;
+            }
+        }
+        if (found < 0) {
+            return null;
+        }
+        for (SelectListItem item : items) {
+            if (item.getExpr() != null && usesColumn(item.getExpr(), position)) {
+                return null;
+            }
+        }
+        com.starrocks.sql.ast.expression.BinaryPredicate lookup =
+                (com.starrocks.sql.ast.expression.BinaryPredicate) conjuncts.get(found);
+        Expr array = lookup.getChild(1).getChild(0);
+        if (array instanceof com.starrocks.sql.ast.expression.SlotRef bare && bare.getTblNameWithoutAnalyzed() == null) {
+            // the function's argument names the same column with its table; the subquery has no such column
+            Expr qualified = qualifiedColumn(function.getFunctionParams().exprs(), bare.getColumnName());
+            if (qualified != null) {
+                array = qualified;
+            }
+        }
+        conjuncts.set(found, new FunctionCallExpr("array_contains", new ArrayList<>(List.of(array, lookup.getChild(0)))));
+        Expr result = conjuncts.get(0);
+        for (int i = 1; i < conjuncts.size(); i++) {
+            result = new com.starrocks.sql.ast.expression.CompoundPredicate(
+                    com.starrocks.sql.ast.expression.CompoundPredicate.Operator.AND, result, conjuncts.get(i));
+        }
+        return new Expr[] {result};
+    }
+
+    private static Expr qualifiedColumn(List<Expr> exprs, String column) {
+        for (Expr e : exprs) {
+            if (e instanceof com.starrocks.sql.ast.expression.SlotRef slot && slot.getTblNameWithoutAnalyzed() != null
+                    && slot.getColumnName().equalsIgnoreCase(column)) {
+                return slot.clone();
+            }
+            Expr inner = qualifiedColumn(e.getChildren(), column);
+            if (inner != null) {
+                return inner;
+            }
+        }
+        return null;
+    }
+
+    private static void splitAnd(Expr e, List<Expr> out) {
+        if (e instanceof com.starrocks.sql.ast.expression.CompoundPredicate c
+                && c.getOp() == com.starrocks.sql.ast.expression.CompoundPredicate.Operator.AND) {
+            splitAnd(c.getChild(0), out);
+            splitAnd(c.getChild(1), out);
+        } else {
+            out.add(e);
+        }
+    }
+
+    private static boolean usesColumn(Expr e, String column) {
+        if (e instanceof com.starrocks.sql.ast.expression.SlotRef slot && slot.getTblNameWithoutAnalyzed() == null
+                && slot.getColumnName().equalsIgnoreCase(column)) {
+            return true;
+        }
+        for (Expr child : e.getChildren()) {
+            if (usesColumn(child, column)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static TableName tableName(List<String> parts) {
@@ -603,10 +702,28 @@ final class PgQueryBuilder {
         if (items.isEmpty()) {
             return ValuesRelation.newDualRelation();
         }
-        Relation result = relation(items.get(0));
-        for (int i = 1; i < items.size(); i++) {
-            Relation next = relation(items.get(i));
-            result = new JoinRelation(null, result, next, null, lateral(items.get(i), next));
+        List<Relation> relations = new ArrayList<>();
+        for (PgQuery.Node item : items) {
+            relations.add(relation(item));
+        }
+        if (relations.size() > 1 && relations.get(0) instanceof TableFunctionRelation) {
+            // StarRocks refuses a table function on the left of a join; it cannot refer to the items after it, so it
+            // moves behind the first item that is not a table function (a cross join, so the rows are the same)
+            for (int i = 1; i < relations.size(); i++) {
+                if (!(relations.get(i) instanceof TableFunctionRelation)) {
+                    Relation function = relations.remove(0);
+                    PgQuery.Node node = items.get(0);
+                    relations.add(i, function);
+                    items = new ArrayList<>(items);
+                    items.remove(0);
+                    items.add(i, node);
+                    break;
+                }
+            }
+        }
+        Relation result = relations.get(0);
+        for (int i = 1; i < relations.size(); i++) {
+            result = new JoinRelation(null, result, relations.get(i), null, lateral(items.get(i), relations.get(i)));
         }
         return normalizeStandaloneFunction(result);
     }

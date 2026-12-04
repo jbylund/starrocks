@@ -361,6 +361,46 @@ final class PgSubqueryRewriter {
     }
 
     /**
+     * {@code (SELECT string_agg(v, sep) FROM R WHERE k = ANY(outer_array) AND p)}: the values and the keys of R are
+     * aggregated once each (the other predicates may correlate by equality), and the values whose key is in the outer array
+     * are joined; the order is the order of R, not of the array. Null when the query has another shape.
+     */
+    static Expr scalarMembership(QueryStatement first, java.util.function.Supplier<QueryStatement> again) {
+        int at = membershipIndex(first, true);
+        if (at < 0 || membershipIndex(again.get(), true) != at) {
+            return null;
+        }
+        SelectRelation keysSelect = (SelectRelation) first.getQueryRelation();
+        if (keysSelect.getSelectList().getItems().size() != 1
+                || !(keysSelect.getSelectList().getItems().get(0).getExpr() instanceof FunctionCallExpr agg)
+                || !agg.getFunctionName().equals("group_concat") || agg.getChildren().size() != 2
+                || agg.getParams().isDistinct() || agg.getParams().getOrderByElements() != null
+                && !agg.getParams().getOrderByElements().isEmpty() || keysSelect.getGroupByClause() != null) {
+            return null;
+        }
+        QueryStatement second = again.get();
+        SelectRelation valuesSelect = (SelectRelation) second.getQueryRelation();
+        Expr membership = conjuncts(keysSelect.getPredicate()).get(at);
+        Expr outerArray = membership.getChild(0);
+        Expr key = membership.getChild(1);
+        Expr value = agg.getChild(0);
+        Expr separator = agg.getChild(1);
+        keysSelect.getSelectList().setItems(new ArrayList<>(List.of(new SelectListItem(
+                new FunctionCallExpr("array_agg", new ArrayList<>(List.of(key.clone()))), "__k"))));
+        valuesSelect.getSelectList().setItems(new ArrayList<>(List.of(new SelectListItem(
+                new FunctionCallExpr("array_agg", new ArrayList<>(List.of(value.clone()))), "__v"))));
+        withoutConjunct(keysSelect, at);
+        withoutConjunct(valuesSelect, at);
+        Expr lambda = new com.starrocks.sql.ast.expression.LambdaFunctionExpr(List.of(
+                new FunctionCallExpr("array_contains", List.of(outerArray.clone(),
+                        new SlotRef(com.starrocks.sql.ast.QualifiedName.of(List.of("__pg_k"))))),
+                new com.starrocks.sql.ast.expression.LambdaArgument("__pg_k")));
+        Expr filtered = new FunctionCallExpr("array_filter", List.of(new Subquery(second), new FunctionCallExpr(
+                "array_map", List.of(lambda, new Subquery(first)))));
+        return new FunctionCallExpr("array_join", new ArrayList<>(List.of(filtered, separator.clone())));
+    }
+
+    /**
      * {@code ARRAY(SELECT v FROM R WHERE k = ANY(outer_array) AND p ORDER BY o)}, where the array is an outer column that
      * StarRocks cannot use in a subquery predicate: the values and the keys of R are aggregated once, and the values whose key
      * is in the outer array are kept with {@code array_filter}. The query is built twice, once for each aggregate; null when
@@ -452,7 +492,13 @@ final class PgSubqueryRewriter {
 
     /** The index of the one conjunct {@code array_contains(outer array, inner key)}, or -1. */
     private static int membershipIndex(QueryStatement q) {
-        if (!(q.getQueryRelation() instanceof SelectRelation r) || !simple(r, true)
+        return membershipIndex(q, false);
+    }
+
+    private static int membershipIndex(QueryStatement q, boolean aggregate) {
+        if (!(q.getQueryRelation() instanceof SelectRelation r) || !aggregate && !simple(r, true)
+                || aggregate && (r.getSelectList().getItems().size() != 1 || r.getSelectList().isDistinct()
+                || r.hasGroupByClause() || r.getHaving() != null || r.getLimit() != null || r.getRelation() == null)
                 || tableFunction(r.getRelation()) != null) {
             return -1;
         }
@@ -469,7 +515,7 @@ final class PgSubqueryRewriter {
             if (c instanceof FunctionCallExpr f && f.getFunctionName().equals("array_contains") && found < 0
                     && kind(f.getChild(0), innerNames) == OUTER && kind(f.getChild(1), innerNames) == INNER) {
                 found = i;
-            } else {
+            } else if (!aggregate || !isCorrelatedEquality(c, innerNames)) {
                 return -1;
             }
         }

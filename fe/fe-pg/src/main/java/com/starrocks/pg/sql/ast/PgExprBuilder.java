@@ -729,8 +729,11 @@ final class PgExprBuilder {
         switch (s.getSubLinkType()) {
             case EXISTS_SUBLINK:
                 return new ExistsPredicate(new Subquery(query), false);
-            case EXPR_SUBLINK:
-                return new Subquery(query);
+            case EXPR_SUBLINK: {
+                Expr joined = PgSubqueryRewriter.scalarMembership(st.queries.query(s.getSubselect().getSelectStmt()),
+                        () -> st.queries.query(s.getSubselect().getSelectStmt()));
+                return joined != null ? joined : new Subquery(query);
+            }
             case ANY_SUBLINK: {
                 String op = s.getOperNameCount() == 0 ? "=" : names(s.getOperNameList()).get(s.getOperNameCount() - 1);
                 if (!op.equals("=")) {
