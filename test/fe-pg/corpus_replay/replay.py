@@ -75,9 +75,10 @@ def run_statement(conn, rec):
 
 # v1 documented difference: StarRocks types carry no PG tag, so PG's name/char/oid/reg* catalog columns arrive as
 # text and integers. Drivers read them the same way. Compare by these classes unless --strict-types.
-TYPE_CLASS = {19: "text", 18: "text", 25: "text", 1042: "text", 1043: "text",
+# aclitem (1033) is sent in its text form, so aclitem and aclitem[] (1034) count as text and text[].
+TYPE_CLASS = {19: "text", 18: "text", 25: "text", 1042: "text", 1043: "text", 1033: "text",
               26: "int", 24: "int", 2205: "int", 2206: "int", 4089: "int", 28: "int", 23: "int", 20: "int", 21: "int",
-              1003: "text[]", 1002: "text[]", 1009: "text[]", 1014: "text[]", 1015: "text[]",
+              1003: "text[]", 1002: "text[]", 1009: "text[]", 1014: "text[]", 1015: "text[]", 1034: "text[]",
               1028: "int[]", 30: "int[]", 22: "int[]", 1005: "int[]", 1007: "int[]", 1016: "int[]"}
 STRICT_TYPES = False
 
