@@ -8,7 +8,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --output) STARROCKS_OUTPUT="$(cd "$2" && pwd)"; export STARROCKS_OUTPUT; shift 2 ;;
+        --output) STARROCKS_OUTPUT="$(CDPATH= cd "$2" && pwd)"; export STARROCKS_OUTPUT; shift 2 ;;
         --pg) export FEPG_OBSERVER_MAIN_CLASS=com.starrocks.pg.StarRocksFE; shift ;;
         --fe-image) export FEPG_FE_IMAGE="$2"; shift 2 ;;
         --be-image) export FEPG_BE_IMAGE="$2"; shift 2 ;;

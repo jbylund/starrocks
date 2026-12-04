@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared settings for up.sh / down.sh. Source it; do not run it.
-FEPG_CLUSTER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-FEPG_REPO_ROOT="$(cd "$FEPG_CLUSTER_DIR/../../.." && pwd)"
+FEPG_CLUSTER_DIR="$(CDPATH= cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FEPG_REPO_ROOT="$(CDPATH= cd "$FEPG_CLUSTER_DIR/../../.." && pwd)"
 export STARROCKS_OUTPUT="${STARROCKS_OUTPUT:-$FEPG_REPO_ROOT/output}"
 export COMPOSE_PROJECT_NAME=fepg-ws5
 

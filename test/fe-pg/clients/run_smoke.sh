@@ -5,8 +5,8 @@
 # Checks needing a milestone later than --built are expected failures. Validate the harness itself with
 #   run_smoke.sh --kind postgres        (every check must pass)
 set -euo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "$HERE/../../.." && pwd)"
+HERE="$(CDPATH= cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(CDPATH= cd "$HERE/../../.." && pwd)"
 PY="${FEPG_PYTHON:-$ROOT/.venv-fepg/bin/python}"
 KIND=fepg; BUILT=M3; CLIENTS="psql,pgjdbc,psycopg3,psycopg2,sqlalchemy"; EXTRA=()
 while [ $# -gt 0 ]; do
