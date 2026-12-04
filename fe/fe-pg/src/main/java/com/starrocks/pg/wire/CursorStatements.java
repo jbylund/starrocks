@@ -49,9 +49,12 @@ final class CursorStatements {
     private final ResultTranslator translator;
     private final PgProtocolHandler.StatementRunner runner;
     private final PgConfig config;
+    private final java.util.function.Function<String, java.util.List<com.starrocks.pg.api.PgColumn>> resolver;
 
     CursorStatements(PgSessionImpl session, PgOutput out, ResultTranslator translator,
-                     PgProtocolHandler.StatementRunner runner, PgConfig config) {
+                     PgProtocolHandler.StatementRunner runner, PgConfig config,
+                     java.util.function.Function<String, java.util.List<com.starrocks.pg.api.PgColumn>> resolver) {
+        this.resolver = resolver;
         this.session = session;
         this.out = out;
         this.translator = translator;
@@ -133,7 +136,7 @@ final class CursorStatements {
         }
         ResultTranslator.PortalBuffer buffer = new ResultTranslator.PortalBuffer(
                 config.getLong(PgConfig.PG_PORTAL_BUFFER_BYTES));
-        translator.begin(new ResultTranslator.Exec(PgCommandTag.SELECT, new short[0], null, true, buffer));
+        translator.begin(ResultTranslator.Exec.simpleCursor(PgCommandTag.SELECT, buffer, () -> resolver.apply(query)));
         runner.run(query);
         if (translator.finish().failed()) {
             return false;

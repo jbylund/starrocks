@@ -426,7 +426,7 @@ public class PgProtocolHandlerTest {
 
     @Test
     public void binaryResultOfAnUnsupportedTypeIsRefusedAtBind() throws Exception {
-        f.describer = (sql, declared, s) -> new PgDescription(List.of(), List.of(PgColumn.of("n", PgTypes.NUMERIC)));
+        f.describer = (sql, declared, s) -> new PgDescription(List.of(), List.of(PgColumn.of("n", PgTypes.INTERVAL)));
         f.send(Wire.parse("s", "select n from t"), Wire.describe('S', "s"), Wire.flush());
         List<Wire.Msg> m = f.send(Wire.bind("", "s", new String[0], 1), Wire.sync());
         Assertions.assertEquals("EZ", types(m));
@@ -597,5 +597,15 @@ public class PgProtocolHandlerTest {
         Assertions.assertEquals("1tT2TDDCZ", types(m));
         Assertions.assertEquals("a", m.get(5).dataRowText(0));
         Assertions.assertEquals("FETCH 2", m.get(7).cstr(0));
+    }
+
+    @Test
+    public void showTransactionIsolationUsesTheCanonicalColumnName() throws Exception {
+        for (String sql : new String[] {"SHOW transaction isolation level", "SHOW  TRANSACTION   ISOLATION LEVEL",
+                "show transaction_isolation", "SHOW TRANSACTION_ISOLATION"}) {
+            List<Wire.Msg> m = f.send(Wire.query(sql));
+            Assertions.assertEquals("TDCZ", types(m), sql);
+            Assertions.assertEquals("transaction_isolation", m.get(0).cstr(2), sql);
+        }
     }
 }

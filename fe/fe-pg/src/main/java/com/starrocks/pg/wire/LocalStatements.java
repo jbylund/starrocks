@@ -194,8 +194,14 @@ final class LocalStatements {
     }
 
     private String showArgument(String text) {
-        String arg = body(text).substring(4).trim();
-        return arg.equalsIgnoreCase("time zone") ? "TimeZone" : arg;
+        String arg = body(text).substring(4).trim().replaceAll("\\s+", " ");
+        if (arg.equalsIgnoreCase("time zone")) {
+            return "TimeZone";
+        }
+        if (arg.equalsIgnoreCase("transaction isolation level")) {
+            return "transaction_isolation";
+        }
+        return arg;
     }
 
     private String canonicalName(String arg) {

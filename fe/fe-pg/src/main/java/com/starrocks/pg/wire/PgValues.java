@@ -63,6 +63,7 @@ public final class PgValues {
             case 114:   // json
             case 17:    // bytea
             case 705:   // unknown
+            case 1700:  // numeric
                 return true;
             default:
                 return false;
@@ -84,6 +85,9 @@ public final class PgValues {
             if (len == 5 && equalsIgnoreCase(src, off, "false")) {
                 return new byte[] {'f'};
             }
+        } else if (PgTypes.elementOid(oid) != 0) {
+            String text = new String(src, off, len, StandardCharsets.UTF_8);
+            return arrayText(text, PgTypes.elementOid(oid)).getBytes(StandardCharsets.UTF_8);
         } else if (oid == PgTypes.BYTEA.oid()) {
             byte[] out = new byte[2 + 2 * len];
             out[0] = '\\';
@@ -131,6 +135,8 @@ public final class PgValues {
                 case 1114:
                     return ByteBuffer.allocate(8).putLong(ChronoUnit.MICROS.between(PG_EPOCH, parseTimestamp(text)))
                             .array();
+                case 1700:
+                    return encodeNumeric(text);
                 default:
                     // text, varchar, bpchar, name, json, bytea, unknown: the binary form is the raw bytes
                     byte[] out = new byte[len];
@@ -141,6 +147,186 @@ public final class PgValues {
             throw new PgSqlException("22P03", "cannot encode value \"" + abbreviate(text) + "\" as "
                     + typeName(oid) + " in binary format");
         }
+    }
+
+    /**
+     * Converts StarRocks array text ({@code ["a","b"]}, {@code [1,NULL]}, nested {@code [[1],[2]]}) to PG array
+     * text ({@code {a,b}}), quoting elements as {@code array_out} does. Text that is not an array comes back as is.
+     */
+    public static String arrayText(String src, int elementOid) {
+        String t = src.trim();
+        if (!t.startsWith("[") || !t.endsWith("]")) {
+            return src;
+        }
+        int[] pos = {0};
+        StringBuilder out = new StringBuilder();
+        try {
+            writeArray(t, pos, out, elementOid);
+        } catch (RuntimeException e) {
+            return src;
+        }
+        return pos[0] == t.length() ? out.toString() : src;
+    }
+
+    private static void writeArray(String t, int[] pos, StringBuilder out, int elementOid) {
+        pos[0]++;   // [
+        out.append('{');
+        skipSpaces(t, pos);
+        boolean first = true;
+        if (t.charAt(pos[0]) == ']') {
+            pos[0]++;
+            out.append('}');
+            return;
+        }
+        while (true) {
+            if (!first) {
+                out.append(',');
+            }
+            first = false;
+            skipSpaces(t, pos);
+            char c = t.charAt(pos[0]);
+            if (c == '[') {
+                writeArray(t, pos, out, elementOid);
+            } else if (c == '"') {
+                writeElement(out, readQuoted(t, pos), false);
+            } else {
+                int start = pos[0];
+                while (t.charAt(pos[0]) != ',' && t.charAt(pos[0]) != ']') {
+                    pos[0]++;
+                }
+                String token = t.substring(start, pos[0]).trim();
+                if (token.equals("NULL") || token.equals("null")) {
+                    out.append("NULL");
+                } else {
+                    writeElement(out, elementOid == 16 ? boolText(token) : token, false);
+                }
+            }
+            skipSpaces(t, pos);
+            char d = t.charAt(pos[0]++);
+            if (d == ']') {
+                out.append('}');
+                return;
+            }
+            if (d != ',') {
+                throw new IllegalArgumentException("bad array text");
+            }
+        }
+    }
+
+    private static String boolText(String token) {
+        return token.equals("1") || token.equalsIgnoreCase("true") ? "t"
+                : token.equals("0") || token.equalsIgnoreCase("false") ? "f" : token;
+    }
+
+    private static void skipSpaces(String t, int[] pos) {
+        while (Character.isWhitespace(t.charAt(pos[0]))) {
+            pos[0]++;
+        }
+    }
+
+    /** Reads a JSON-style quoted string starting at the opening quote. */
+    private static String readQuoted(String t, int[] pos) {
+        StringBuilder sb = new StringBuilder();
+        pos[0]++;
+        while (true) {
+            char c = t.charAt(pos[0]++);
+            if (c == '"') {
+                return sb.toString();
+            }
+            if (c == '\\') {
+                char n = t.charAt(pos[0]++);
+                switch (n) {
+                    case 'n':
+                        sb.append('\n');
+                        break;
+                    case 't':
+                        sb.append('\t');
+                        break;
+                    case 'r':
+                        sb.append('\r');
+                        break;
+                    default:
+                        sb.append(n);
+                        break;
+                }
+            } else {
+                sb.append(c);
+            }
+        }
+    }
+
+    /** One array element: quoted when {@code array_out} would quote it. */
+    private static void writeElement(StringBuilder out, String v, boolean unused) {
+        boolean quote = v.isEmpty() || v.equalsIgnoreCase("NULL");
+        for (int i = 0; i < v.length() && !quote; i++) {
+            char c = v.charAt(i);
+            quote = c == ',' || c == '{' || c == '}' || c == '"' || c == '\\' || Character.isWhitespace(c);
+        }
+        if (!quote) {
+            out.append(v);
+            return;
+        }
+        out.append('"');
+        for (int i = 0; i < v.length(); i++) {
+            char c = v.charAt(i);
+            if (c == '"' || c == '\\') {
+                out.append('\\');
+            }
+            out.append(c);
+        }
+        out.append('"');
+    }
+
+    /** PG {@code numeric_send}: ndigits, weight, sign, dscale, then base-10000 digits. */
+    static byte[] encodeNumeric(String text) {
+        String t = text.trim();
+        if (t.equalsIgnoreCase("nan")) {
+            return ByteBuffer.allocate(8).putShort((short) 0).putShort((short) 0).putShort((short) 0xC000)
+                    .putShort((short) 0).array();
+        }
+        BigDecimal v = new BigDecimal(t);
+        if (v.scale() < 0) {
+            v = v.setScale(0);
+        }
+        int dscale = v.scale();
+        boolean negative = v.signum() < 0;
+        String plain = v.abs().toPlainString();
+        int dot = plain.indexOf('.');
+        String ip = dot < 0 ? plain : plain.substring(0, dot);
+        String fp = dot < 0 ? "" : plain.substring(dot + 1);
+        if (ip.equals("0")) {
+            ip = "";
+        }
+        while (ip.length() % 4 != 0) {
+            ip = "0" + ip;
+        }
+        while (fp.length() % 4 != 0) {
+            fp = fp + "0";
+        }
+        String all = ip + fp;
+        int groups = all.length() / 4;
+        int weight = ip.length() / 4 - 1;
+        int first = 0;
+        while (first < groups && all.startsWith("0000", first * 4)) {
+            first++;
+            weight--;
+        }
+        int last = groups;
+        while (last > first && all.startsWith("0000", (last - 1) * 4)) {
+            last--;
+        }
+        int n = last - first;
+        if (n == 0) {
+            weight = 0;
+            negative = false;
+        }
+        ByteBuffer out = ByteBuffer.allocate(8 + 2 * n);
+        out.putShort((short) n).putShort((short) weight).putShort((short) (negative ? 0x4000 : 0))
+                .putShort((short) dscale);
+        for (int i = first; i < last; i++) {
+            out.putShort((short) Integer.parseInt(all.substring(i * 4, i * 4 + 4)));
+        }
+        return out.array();
     }
 
     private static float parseFloat(String s) {
