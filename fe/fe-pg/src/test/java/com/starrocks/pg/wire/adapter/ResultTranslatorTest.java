@@ -342,7 +342,7 @@ public class ResultTranslatorTest {
 
     @Test
     public void unsupportedBinaryTypeIsRefusedWith0A000() throws Exception {
-        List<PgColumn> described = List.of(PgColumn.of("n", PgTypes.NUMERIC));
+        List<PgColumn> described = List.of(PgColumn.of("n", PgTypes.INTERVAL));
         translator.begin(new ResultTranslator.Exec(PgCommandTag.SELECT, new short[] {1}, described, false, null));
         translator.onPacket(mysql.columnCount(1));
         translator.onPacket(mysql.columnDef("n", StringType.STRING));

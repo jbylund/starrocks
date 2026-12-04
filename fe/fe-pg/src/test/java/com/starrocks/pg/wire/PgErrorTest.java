@@ -91,6 +91,7 @@ public class PgErrorTest {
         String[][] cases = {
                 {"Getting analyzing error. Detail message: No database selected.", "3D000"},
                 {"Getting syntax error at line 1, column 0. Detail message: Unexpected input 'selec'.", "42601"},
+                {"Getting analyzing error. Detail message: Column 'id' is ambiguous.", "42702"},
                 {"Getting analyzing error. Detail message: Unknown table 'information_schema.nosuch'.", "42P01"},
                 {"Getting analyzing error. Detail message: Column 'nosuchcol' cannot be resolved.", "42703"},
                 {"Getting analyzing error from line 1, column 7 to line 1, column 18. Detail message: "
