@@ -130,6 +130,8 @@ public final class ResultTranslator {
         private final List<PgColumn> described;
         private final boolean sendRowDescription;
         private final PortalBuffer capture;
+        /** For the simple protocol: analyzed column types, asked for only when a column type is ambiguous. */
+        private final java.util.function.Supplier<List<PgColumn>> resolver;
 
         /**
          * @param tag                the statement's command tag
@@ -140,6 +142,12 @@ public final class ResultTranslator {
          */
         public Exec(PgCommandTag tag, short[] resultFormats, List<PgColumn> described, boolean sendRowDescription,
                     PortalBuffer capture) {
+            this(tag, resultFormats, described, sendRowDescription, capture, null);
+        }
+
+        private Exec(PgCommandTag tag, short[] resultFormats, List<PgColumn> described, boolean sendRowDescription,
+                     PortalBuffer capture, java.util.function.Supplier<List<PgColumn>> resolver) {
+            this.resolver = resolver;
             this.tag = tag;
             this.resultFormats = resultFormats == null ? new short[0] : resultFormats;
             this.described = described;
@@ -149,6 +157,20 @@ public final class ResultTranslator {
 
         public static Exec simple(PgCommandTag tag) {
             return new Exec(tag, new short[0], null, true, null);
+        }
+
+        /**
+         * The simple protocol with a resolver: MySQL column definitions cannot tell JSON, ARRAY, MAP or STRUCT from
+         * a CHAR column, so when one of those is possible {@code resolver} supplies the analyzed column types
+         * (null when unavailable, and the definitions are used).
+         */
+        public static Exec simple(PgCommandTag tag, java.util.function.Supplier<List<PgColumn>> resolver) {
+            return new Exec(tag, new short[0], null, true, null, resolver);
+        }
+
+        public static Exec simpleCursor(PgCommandTag tag, PortalBuffer capture,
+                                        java.util.function.Supplier<List<PgColumn>> resolver) {
+            return new Exec(tag, new short[0], null, true, capture, resolver);
         }
     }
 
@@ -445,12 +467,26 @@ public final class ResultTranslator {
 
     private void enterRows() {
         cols = new Col[mysqlColumns.size()];
+        List<PgColumn> resolved = null;
+        if (exec.described == null && exec.resolver != null) {
+            for (MysqlColumn m : mysqlColumns) {
+                if (isAmbiguous(m)) {
+                    resolved = exec.resolver.get();
+                    break;
+                }
+            }
+            if (resolved != null && resolved.size() != cols.length) {
+                resolved = null;
+            }
+        }
         boolean described = exec.described != null && exec.described.size() == cols.length;
         for (int i = 0; i < cols.length; i++) {
             MysqlColumn m = mysqlColumns.get(i);
             PgColumn pc;
             if (described) {
                 pc = exec.described.get(i);
+            } else if (resolved != null && isAmbiguous(m)) {
+                pc = new PgColumn(m.name, resolved.get(i).type(), resolved.get(i).typmod(), 0, (short) 0);
             } else {
                 pc = derive(m);
             }
@@ -476,6 +512,11 @@ public final class ResultTranslator {
             }
         }
         state = State.ROWS;
+    }
+
+    /** A STRING column that may be JSON, ARRAY, MAP, STRUCT or CHAR: the definition cannot tell. */
+    private static boolean isAmbiguous(MysqlColumn m) {
+        return m.type == MYSQL_STRING && m.charset != CHARSET_BINARY && m.length != LARGEINT_LENGTH;
     }
 
     private int formatOf(int i) {
@@ -584,7 +625,8 @@ public final class ResultTranslator {
                 }
                 o.int4(v.length).bytes(v);
             } else {
-                byte[] v = oid == 16 || oid == 17 ? PgValues.toPgText(oid, a, start, n) : null;
+                boolean convert = oid == 16 || oid == 17 || PgTypes.elementOid(oid) != 0;
+                byte[] v = convert ? PgValues.toPgText(oid, a, start, n) : null;
                 if (v == null) {
                     o.int4(n).bytes(a, start, n);
                 } else {

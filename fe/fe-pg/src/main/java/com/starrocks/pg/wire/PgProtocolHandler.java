@@ -85,7 +85,7 @@ public final class PgProtocolHandler {
         this.style = style;
         this.metrics = metrics;
         this.local = new LocalStatements(settings, session);
-        this.cursors = new CursorStatements(session, out, translator, runner, config);
+        this.cursors = new CursorStatements(session, out, translator, runner, config, this::resolveText);
         session.useSettings(settings);
     }
 
@@ -186,7 +186,7 @@ public final class PgProtocolHandler {
             if (stmt.kind() == Kind.LOCAL) {
                 ok = runLocal(stmt);
             } else {
-                translator.begin(ResultTranslator.Exec.simple(stmt.tag()));
+                translator.begin(ResultTranslator.Exec.simple(stmt.tag(), () -> resolveColumns(stmt)));
                 runner.run(stmt.text());
                 ok = !translator.finish().failed();
             }
@@ -195,6 +195,19 @@ public final class PgProtocolHandler {
             }
         }
         readyForQuery();
+    }
+
+    private List<PgColumn> resolveColumns(PgStatement stmt) {
+        return resolveText(stmt.text());
+    }
+
+    /** The analyzed column types of a statement, or null when it cannot be described. */
+    private List<PgColumn> resolveText(String text) {
+        try {
+            return describer.describe(text, new int[0], session).columns();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** Runs a LOCAL statement and writes its reply. Returns false when it failed. */

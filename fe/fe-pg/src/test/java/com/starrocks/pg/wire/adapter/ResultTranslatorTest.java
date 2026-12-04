@@ -18,6 +18,7 @@ import com.starrocks.common.ErrorCode;
 import com.starrocks.mysql.MysqlCapability;
 import com.starrocks.pg.api.PgColumn;
 import com.starrocks.pg.api.PgCommandTag;
+import com.starrocks.pg.api.PgType;
 import com.starrocks.pg.api.PgTypes;
 import com.starrocks.pg.wire.PgOutput;
 import com.starrocks.pg.wire.ResultTranslator;
@@ -414,5 +415,67 @@ public class ResultTranslatorTest {
         Assertions.assertFalse(pinned.isSessionTrack());
         // EOF is 5 bytes (FE, warnings, status) and OK carries the status and warning words
         Assertions.assertEquals(5, mysql.eof().remaining());
+    }
+
+    @Test
+    public void simpleProtocolAsksTheResolverForAmbiguousColumns() throws Exception {
+        List<PgColumn> resolved = List.of(PgColumn.of("a", PgTypes.TEXT), PgColumn.of("j", PgTypes.JSON));
+        translator.begin(ResultTranslator.Exec.simple(PgCommandTag.SELECT, () -> resolved));
+        translator.onPacket(mysql.columnCount(2));
+        translator.onPacket(mysql.columnDef("a", StringType.STRING));
+        translator.onPacket(mysql.columnDef("j", com.starrocks.type.JsonType.JSON));
+        translator.onPacket(mysql.eof());
+        translator.onPacket(mysql.row("x", "{\"k\": 1}"));
+        translator.onPacket(mysql.eof());
+        translator.finish();
+        var msgs = flushAndRead();
+        Assertions.assertEquals("TDC", Wire.types(msgs));
+        var t = msgs.get(0);
+        Assertions.assertEquals(2, t.int2(0));
+        // field "a": name\0 + tableOid(4) attnum(2) typeOid(4) ...; field "j" follows after 18 more bytes
+        Assertions.assertEquals(25, t.int4(2 + 2 + 6), "a stays text");
+        Assertions.assertEquals(114, t.int4(2 + 2 + 18 + 2 + 6), "j is reported as json");
+    }
+
+    @Test
+    public void simpleProtocolWithoutAmbiguousColumnsNeverCallsTheResolver() throws Exception {
+        translator.begin(ResultTranslator.Exec.simple(PgCommandTag.SELECT, () -> {
+            throw new AssertionError("resolver must not run");
+        }));
+        translator.onPacket(mysql.columnCount(1));
+        translator.onPacket(mysql.columnDef("n", com.starrocks.type.IntegerType.INT));
+        translator.onPacket(mysql.eof());
+        translator.onPacket(mysql.row("1"));
+        translator.onPacket(mysql.eof());
+        translator.finish();
+        Assertions.assertEquals("TDC", Wire.types(flushAndRead()));
+    }
+
+    @Test
+    public void arrayColumnsAreSentAsPgArrayText() throws Exception {
+        PgType textArray = PgTypes.byName("_text");
+        List<PgColumn> described = List.of(PgColumn.of("t", textArray));
+        translator.begin(new ResultTranslator.Exec(PgCommandTag.SELECT, new short[0], described, false, null));
+        translator.onPacket(mysql.columnCount(1));
+        translator.onPacket(mysql.columnDef("t", new com.starrocks.type.ArrayType(StringType.STRING)));
+        translator.onPacket(mysql.eof());
+        translator.onPacket(mysql.row("[\"a\",\"b c\",NULL,\"\"]"));
+        translator.onPacket(mysql.eof());
+        translator.finish();
+        var row = flushAndRead().get(0);
+        Assertions.assertEquals("{a,\"b c\",NULL,\"\"}", new String(row.dataRowBytes(0), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void binaryArrayIsRefused() throws Exception {
+        List<PgColumn> described = List.of(PgColumn.of("t", PgTypes.byName("_int4")));
+        translator.begin(new ResultTranslator.Exec(PgCommandTag.SELECT, new short[] {1}, described, false, null));
+        translator.onPacket(mysql.columnCount(1));
+        translator.onPacket(mysql.columnDef("t", new com.starrocks.type.ArrayType(com.starrocks.type.IntegerType.INT)));
+        translator.onPacket(mysql.eof());
+        translator.onPacket(mysql.row("[1,2]"));
+        translator.onPacket(mysql.eof());
+        translator.finish();
+        Assertions.assertEquals("0A000", flushAndRead().get(0).field('C'));
     }
 }

@@ -598,4 +598,14 @@ public class PgProtocolHandlerTest {
         Assertions.assertEquals("a", m.get(5).dataRowText(0));
         Assertions.assertEquals("FETCH 2", m.get(7).cstr(0));
     }
+
+    @Test
+    public void showTransactionIsolationUsesTheCanonicalColumnName() throws Exception {
+        for (String sql : new String[] {"SHOW transaction isolation level", "SHOW  TRANSACTION   ISOLATION LEVEL",
+                "show transaction_isolation", "SHOW TRANSACTION_ISOLATION"}) {
+            List<Wire.Msg> m = f.send(Wire.query(sql));
+            Assertions.assertEquals("TDCZ", types(m), sql);
+            Assertions.assertEquals("transaction_isolation", m.get(0).cstr(2), sql);
+        }
+    }
 }
