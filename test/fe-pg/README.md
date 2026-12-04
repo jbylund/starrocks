@@ -7,7 +7,7 @@ Everything here is new and self-contained: no existing test file is edited. The 
 
 | Path | What |
 | --- | --- |
-| `cluster/` | Compose cluster `fepg-<instance>` (default `ws5`): leader FE, follower FE, PG-serving observer FE, one BE, `postgres:14`. `up.sh`, `down.sh`. |
+| `cluster/` | Compose cluster `fepg-<instance>` (default `ws5`): leader FE, follower FE, PG-serving observer FE, one BE, `postgres:18`. `up.sh`, `down.sh`. |
 | `clients/` | Per-client smoke tests: psql, pgJDBC, psycopg 3, psycopg2, SQLAlchemy. `run_smoke.sh`. |
 | `diff_mysql/` | MySQL-port differential runner and its query list (`queries.sql`, 59 statements). |
 | `diff_pg/` | Postgres differential runner and its query list (`queries_pg.sql`, 54 statements). |
@@ -71,7 +71,7 @@ Offsets from the base:
 
 | Offset | Service |
 | --- | --- |
-| +1 | Postgres 14 (user `postgres`, password `fepg`) |
+| +1 | Postgres 18 (user `postgres`, password `fepg`) |
 | +10 / +11 | leader FE MySQL / HTTP |
 | +12 / +13 | follower FE MySQL / HTTP |
 | +14 / +15 | observer FE MySQL / HTTP |
@@ -132,7 +132,7 @@ decimals exact, floats with 1e-6 relative tolerance, booleans 1/0 against t/f, d
 are sorted before the comparison. Statements marked `expect_error` must fail on both sides with the same coarse error
 class.
 
-**Postgres differential** (`diff_pg/run_diff.py`). Seed data loaded into Postgres 14 and StarRocks; each PG-dialect
+**Postgres differential** (`diff_pg/run_diff.py`). Seed data loaded into Postgres 18 and StarRocks; each PG-dialect
 statement runs on both. The statements cover the WS3 rewrites. One statement (`err_division_by_zero`) is expected to
 differ until WS3 decides the semantics, because StarRocks returns NULL for `1/0`.
 

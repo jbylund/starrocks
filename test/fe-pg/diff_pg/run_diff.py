@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Postgres differential runner.
 
-Loads the same seed data into Postgres 14 and StarRocks, runs each PG-dialect statement of queries_pg.sql on both
+Loads the same seed data into Postgres 18 and StarRocks, runs each PG-dialect statement of queries_pg.sql on both
 and compares row sets after type normalization. These statements exercise the WS3 rewrites (integer division,
 NULL ordering, ||, ILIKE, ~, IS DISTINCT FROM, FILTER, casts, OFFSET without LIMIT, LIMIT ALL, extract(epoch),
 position, substring FROM FOR, = ANY).

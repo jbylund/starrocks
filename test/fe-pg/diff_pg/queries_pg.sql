@@ -1,4 +1,4 @@
--- PG-dialect statements run on Postgres 14 and on StarRocks through fe-pg, over the same seed data.
+-- PG-dialect statements run on Postgres 18 and on StarRocks through fe-pg, over the same seed data.
 -- They exercise the WS3 rewrites. Directives: name, ordered, expect_error, needs.
 
 -- name: intdiv_literals

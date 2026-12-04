@@ -10,7 +10,7 @@ Prints a pass rate per client. Exit code 1 when any statement fails (or the pass
 
   replay.py [--corpus-dir DIR] [--target fepg|postgres] [--client NAME] [--min-pass-rate 1.0] [--json-out FILE] [-v]
 
---target postgres replays against the reference postgres:14 container (use it to validate the harness and to
+--target postgres replays against the reference postgres:18 container (use it to validate the harness and to
 re-record expectations; the corpus was recorded from stock Postgres).
 """
 import argparse
