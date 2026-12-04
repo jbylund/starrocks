@@ -730,8 +730,7 @@ final class PgExprBuilder {
             case EXISTS_SUBLINK:
                 return new ExistsPredicate(new Subquery(query), false);
             case EXPR_SUBLINK: {
-                Expr joined = PgSubqueryRewriter.scalarMembership(st.queries.query(s.getSubselect().getSelectStmt()),
-                        () -> st.queries.query(s.getSubselect().getSelectStmt()));
+                Expr joined = PgSubqueryRewriter.scalarMembership(query, st.catalogRelations::contains);
                 return joined != null ? joined : new Subquery(query);
             }
             case ANY_SUBLINK: {

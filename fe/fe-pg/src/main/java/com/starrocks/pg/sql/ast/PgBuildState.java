@@ -65,6 +65,9 @@ final class PgBuildState {
     /** Record relations: alias (lower case) to the column name and the expression that reads it, in column order. */
     final java.util.Map<String, java.util.Map<String, com.starrocks.sql.ast.expression.Expr>> records =
             new java.util.LinkedHashMap<>();
+    /** The relations built from the catalog provider (pg_catalog and information_schema), by identity. */
+    final java.util.Set<com.starrocks.sql.ast.Relation> catalogRelations = java.util.Collections.newSetFromMap(
+            new java.util.IdentityHashMap<>());
     /** Table aliases of single-column functions, which PG also lets stand for the column: alias to column name. */
     final java.util.Map<String, String> scalarAliases = new java.util.HashMap<>();
     /** Counts the derived tables that the correlated-subquery rewrite adds. */

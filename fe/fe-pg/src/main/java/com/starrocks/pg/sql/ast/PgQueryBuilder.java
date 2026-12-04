@@ -334,6 +334,11 @@ final class PgQueryBuilder {
      * {@code s} is used only to pick {@code arr[s]}, the position is dropped and the test becomes
      * {@code array_contains(arr, rel.col)}; the rows are the same, and aggregates over them lose the array order.
      *
+     * <p>Only for catalog relations (pg_catalog and information_schema, whose array columns such as {@code indkey} and
+     * {@code prattrs} hold distinct elements, so a value matches at one position at most), only when the arguments of the
+     * function read an outer column (otherwise StarRocks runs the original), and only when the range covers the whole array:
+     * {@code generate_series(0 | 1 | array_lower(arr, 1), array_upper(arr, 1))} on the same array.
+     *
      * @return the new WHERE clause in a one-element array, or null when the pattern does not match
      */
     private Expr[] positionLookup(Relation from, Expr where, List<SelectListItem> items) {
@@ -341,6 +346,9 @@ final class PgQueryBuilder {
                 || join.getLeft() instanceof TableFunctionRelation || where == null
                 || !"generate_series".equalsIgnoreCase(function.getFunctionName().getFunction())
                 || function.getColumnOutputNames() == null || function.getColumnOutputNames().size() != 1) {
+            return null;
+        }
+        if (!allCatalog(join.getLeft()) || !readsOuterColumn(function, join.getLeft())) {
             return null;
         }
         String position = function.getColumnOutputNames().get(0);
@@ -369,6 +377,9 @@ final class PgQueryBuilder {
         com.starrocks.sql.ast.expression.BinaryPredicate lookup =
                 (com.starrocks.sql.ast.expression.BinaryPredicate) conjuncts.get(found);
         Expr array = lookup.getChild(1).getChild(0);
+        if (!coversArray(function.getFunctionParams().exprs(), array)) {
+            return null;
+        }
         if (array instanceof com.starrocks.sql.ast.expression.SlotRef bare && bare.getTblNameWithoutAnalyzed() == null) {
             // the function's argument names the same column with its table; the subquery has no such column
             Expr qualified = qualifiedColumn(function.getFunctionParams().exprs(), bare.getColumnName());
@@ -383,6 +394,63 @@ final class PgQueryBuilder {
                     com.starrocks.sql.ast.expression.CompoundPredicate.Operator.AND, result, conjuncts.get(i));
         }
         return new Expr[] {result};
+    }
+
+    private boolean allCatalog(Relation r) {
+        if (r instanceof JoinRelation j) {
+            return allCatalog(j.getLeft()) && allCatalog(j.getRight());
+        }
+        return st.catalogRelations.contains(r);
+    }
+
+    /** True when an argument names a column of a table that is not in {@code inner}: an outer reference. */
+    private static boolean readsOuterColumn(TableFunctionRelation function, Relation inner) {
+        java.util.Set<String> names = new java.util.HashSet<>();
+        PgSubqueryRewriter.names(inner, names);
+        for (Expr e : function.getFunctionParams().exprs()) {
+            if (outerReference(e, names)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean outerReference(Expr e, java.util.Set<String> inner) {
+        if (e instanceof com.starrocks.sql.ast.expression.SlotRef slot && slot.getTblNameWithoutAnalyzed() != null
+                && !inner.contains(slot.getTblNameWithoutAnalyzed().getTbl().toLowerCase(Locale.ROOT))) {
+            return true;
+        }
+        for (Expr child : e.getChildren()) {
+            if (outerReference(child, inner)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** {@code generate_series(0 | 1 | array_lower(a, 1), array_upper(a, 1))}: every position of the array is visited. */
+    private static boolean coversArray(List<Expr> args, Expr array) {
+        if (args.size() != 2) {
+            return false;
+        }
+        Expr low = args.get(0);
+        boolean lowOk = low instanceof IntLiteral i && (i.getValue() == 0 || i.getValue() == 1)
+                || low instanceof FunctionCallExpr f && f.getFunctionName().equalsIgnoreCase("array_lower")
+                && sameArray(f.getChild(0), array);
+        return lowOk && args.get(1) instanceof FunctionCallExpr high && high.getFunctionName().equalsIgnoreCase("array_upper")
+                && sameArray(high.getChild(0), array);
+    }
+
+    /** The same column, ignoring casts and the table qualifier (the subscript names the column bare). */
+    private static boolean sameArray(Expr a, Expr b) {
+        return columnOf(a) != null && columnOf(a).equalsIgnoreCase(columnOf(b));
+    }
+
+    private static String columnOf(Expr e) {
+        while (e instanceof com.starrocks.sql.ast.expression.CastExpr) {
+            e = e.getChild(0);
+        }
+        return e instanceof com.starrocks.sql.ast.expression.SlotRef slot ? slot.getColumnName() : null;
     }
 
     private static Expr qualifiedColumn(List<Expr> exprs, String column) {
@@ -1020,6 +1088,7 @@ final class PgQueryBuilder {
                 if (aliasColumns != null) {
                     r.setColumnOutputNames(aliasColumns);
                 }
+                st.catalogRelations.add(r);
                 return r;
             }
         }
