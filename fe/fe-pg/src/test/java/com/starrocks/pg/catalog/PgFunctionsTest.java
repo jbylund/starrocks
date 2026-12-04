@@ -291,6 +291,28 @@ public class PgFunctionsTest extends PgCatalogTestBase {
     }
 
     @Test
+    public void testCurrentSettingAcceptsMultiWordNames() {
+        TestSession s = rootSession();
+        Assertions.assertEquals("'read committed'", sql(s, "current_setting", "'transaction isolation level'"));
+    }
+
+    @Test
+    public void testTableFunctions() {
+        TestSession s = rootSession();
+        var provider = PgServices.catalog().get();
+        var kw = (com.starrocks.sql.ast.ValuesRelation) provider.resolveTableFunction("pg_get_keywords", List.of(), s)
+                .get();
+        Assertions.assertEquals(List.of("word", "catcode", "catdesc"), kw.getExplicitColumnNames());
+        Assertions.assertTrue(kw.getRows().size() > 50);
+        var anc = (com.starrocks.sql.ast.ValuesRelation) provider.resolveTableFunction("pg_partition_ancestors",
+                List.of(parse("5")), s).get();
+        Assertions.assertEquals(List.of("relid"), anc.getExplicitColumnNames());
+        Assertions.assertTrue(anc.getRows().isEmpty());
+        Assertions.assertTrue(provider.resolveTableFunction("pg_available_extensions", List.of(), s).isPresent());
+        Assertions.assertTrue(provider.resolveTableFunction("generate_series", List.of(parse("1")), s).isEmpty());
+    }
+
+    @Test
     public void testSplitName() {
         Assertions.assertEquals(List.of("a", "b"), PgFunctions.splitName("A.B"));
         Assertions.assertEquals(List.of("A", "b.c"), PgFunctions.splitName("\"A\".\"b.c\""));
