@@ -129,6 +129,35 @@ public class PgFunctionsTest extends PgCatalogTestBase {
         Assertions.assertTrue(plan.contains("numeric("), plan);
     }
 
+    /** Runs one function over a one-row relation through the stock planner and returns the plan text. */
+    private static String evaluate(TestSession s, String fn, String from, String... argSql) throws Exception {
+        String sqlText = ExprToSql.toSql(call(s, fn, argSql));
+        return UtFrameUtils.getFragmentPlan(s.context(), "select " + sqlText + " as r from " + from);
+    }
+
+    @Test
+    public void testColumnValuedFunctionsRunInTheStockPlanner() throws Exception {
+        TestSession s = rootSession();
+        long t1 = com.starrocks.server.GlobalStateMgr.getCurrentState().getLocalMetastore()
+                .getTable("pgdb", "t1").getId() + 16384;
+        long secret = com.starrocks.server.GlobalStateMgr.getCurrentState().getLocalMetastore()
+                .getTable("otherdb", "secret").getId() + 16384;
+        String from = "(select 10 as u, " + t1 + " as o, 2 as n) t";
+        Assertions.assertTrue(evaluate(s, "pg_get_userbyid", from, "t.u").contains("'root'"));
+        Assertions.assertTrue(evaluate(s, "obj_description", from, "t.o", "'pg_class'").contains("table one"));
+        Assertions.assertTrue(evaluate(s, "col_description", from, "t.o", "t.n").contains("the name"));
+        Assertions.assertTrue(evaluate(s, "regclass_name", from, "t.o").contains("'t1'"));
+        Assertions.assertTrue(evaluate(s, "regtype_name", "(select 1009 as o) t", "t.o").contains("text[]"));
+        Assertions.assertTrue(evaluate(s, "format_type", "(select 23 as o, -1 as m) t", "t.o", "t.m")
+                .contains("integer"));
+        Assertions.assertTrue(evaluate(s, "pg_table_is_visible", from, "t.o").toLowerCase().contains("true"));
+        String hidden = evaluate(s, "pg_table_is_visible", "(select " + secret + " as o) t", "t.o");
+        Assertions.assertTrue(hidden.toLowerCase().contains("false"), hidden);
+        Assertions.assertTrue(evaluate(s, "pg_get_expr", "(select '1.5' as e, 1 as r) t", "t.e", "t.r")
+                .contains("1.5"));
+        Assertions.assertTrue(evaluate(s, "regclass", from, "t.o").contains(String.valueOf(t1)));
+    }
+
     @Test
     public void testUserAndVisibility() {
         TestSession s = rootSession();

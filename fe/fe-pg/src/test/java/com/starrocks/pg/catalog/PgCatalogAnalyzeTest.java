@@ -18,6 +18,7 @@ import com.starrocks.catalog.TableName;
 import com.starrocks.pg.api.PgCatalogHints;
 import com.starrocks.pg.api.PgServices;
 import com.starrocks.pg.compat.CompatAnalyzer;
+import com.starrocks.sql.StatementPlanner;
 import com.starrocks.sql.analyzer.Field;
 import com.starrocks.sql.ast.QualifiedName;
 import com.starrocks.sql.ast.QueryStatement;
@@ -26,6 +27,7 @@ import com.starrocks.sql.ast.SelectList;
 import com.starrocks.sql.ast.SelectListItem;
 import com.starrocks.sql.ast.SelectRelation;
 import com.starrocks.sql.ast.SubqueryRelation;
+import com.starrocks.thrift.TExplainLevel;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -50,6 +52,29 @@ public class PgCatalogAnalyzeTest extends PgCatalogTestBase {
         QueryStatement stmt = new QueryStatement(select);
         CompatAnalyzer.analyze(stmt, s.context());
         return select.getScope().getRelationFields().getAllFields();
+    }
+
+    private static QueryStatement wrap(Relation relation) {
+        SubqueryRelation sub = new SubqueryRelation(new QueryStatement((com.starrocks.sql.ast.QueryRelation) relation));
+        sub.setAlias(new TableName(null, "t"));
+        SelectRelation select = new SelectRelation(new SelectList(List.of(new SelectListItem((TableName) null)), false),
+                sub, null, null, null);
+        return new QueryStatement(select);
+    }
+
+    @Test
+    public void testEveryRelationPlansInTheStockOptimizer() {
+        TestSession s = rootSession();
+        List<RelSpec> all = new ArrayList<>(PgRelations.allCatalogRelations());
+        all.addAll(PgRelations.allInformationSchemaRelations());
+        for (RelSpec spec : all) {
+            QualifiedName name = QualifiedName.of(spec.schema, spec.name);
+            Relation rel = PgServices.catalog().get().resolveRelation(name, s, PgCatalogHints.empty()).orElseThrow();
+            QueryStatement stmt = wrap(rel);
+            CompatAnalyzer.analyze(stmt, s.context());
+            String plan = StatementPlanner.plan(stmt, s.context()).getExplainString(TExplainLevel.NORMAL);
+            Assertions.assertFalse(plan.isEmpty(), spec.name);
+        }
     }
 
     private static void check(RelSpec spec, QualifiedName name, TestSession s, PgCatalogHints hints) {
