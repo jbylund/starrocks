@@ -72,7 +72,7 @@ final class PgTableFunctions {
                 return args.size() == 1 ? Optional.of(relation("relid:oid", List.of())) : Optional.empty();
             case "pg_available_extensions":
                 return args.isEmpty() ? Optional.of(relation(
-                        "name:name default_version:text installed_version:text comment:text", List.of()))
+                        "name:name default_version:text comment:text", List.of()))
                         : Optional.empty();
             default:
                 return Optional.empty();

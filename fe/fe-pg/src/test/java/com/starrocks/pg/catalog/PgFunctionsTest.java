@@ -308,7 +308,10 @@ public class PgFunctionsTest extends PgCatalogTestBase {
                 List.of(parse("5")), s).get();
         Assertions.assertEquals(List.of("relid"), anc.getExplicitColumnNames());
         Assertions.assertTrue(anc.getRows().isEmpty());
-        Assertions.assertTrue(provider.resolveTableFunction("pg_available_extensions", List.of(), s).isPresent());
+        var ext = (com.starrocks.sql.ast.ValuesRelation) provider.resolveTableFunction("pg_available_extensions",
+                List.of(), s).get();
+        // the function has three columns in PG 14 and 18 (the view adds installed_version)
+        Assertions.assertEquals(List.of("name", "default_version", "comment"), ext.getExplicitColumnNames());
         Assertions.assertTrue(provider.resolveTableFunction("generate_series", List.of(parse("1")), s).isEmpty());
     }
 

@@ -22,6 +22,7 @@ import com.starrocks.pg.api.PgSqlException;
 import com.starrocks.pg.api.PgStatementDescriber;
 import com.starrocks.pg.api.PgType;
 import com.starrocks.pg.api.PgTypes;
+import com.starrocks.pg.catalog.PgDeclaredTypes;
 import com.starrocks.pg.compat.CompatAnalyzer;
 import com.starrocks.pg.sql.ast.PgParsingException;
 import com.starrocks.pg.sql.ast.PgStatementBuilders;
@@ -159,7 +160,7 @@ public final class PgStatementDescriberImpl implements PgStatementDescriber {
         List<Expr> outputs = relation.getOutputExpression();
         List<PgColumn> columns = new ArrayList<>(names.size());
         for (int i = 0; i < names.size(); i++) {
-            columns.add(PgColumn.of(names.get(i), PgTypes.forStarRocks(outputs.get(i).getType())));
+            columns.add(PgColumn.of(names.get(i), PgDeclaredTypes.describe(outputs.get(i))));
         }
         return columns;
     }
