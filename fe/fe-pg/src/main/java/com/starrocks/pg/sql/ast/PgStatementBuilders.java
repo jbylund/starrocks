@@ -61,15 +61,14 @@ public final class PgStatementBuilders {
         StatementBase statement = state.statements.build(node, text);
         Built first = new Built(statement, state.maxParam, state.parameterParents);
         ConnectContext ctx = session.context();
-        if (!state.hasDivision() || ctx == null || !(statement instanceof com.starrocks.sql.ast.QueryStatement
-                || statement instanceof com.starrocks.sql.ast.InsertStmt)) {
+        if (!state.hasDivision() || ctx == null || analyzable(statement) == null) {
             return first;
         }
         for (int round = 0; round < MAX_ROUNDS; round++) {
             PgBuildState probe = new PgBuildState(session, sqlMode, new HashSet<>(intDivide), new HashSet<>(roundCasts));
             StatementBase copy = probe.statements.build(node, text);
             try {
-                CompatAnalyzer.analyze(copy, ctx);
+                CompatAnalyzer.analyze(analyzable(copy), ctx);
             } catch (RuntimeException e) {
                 break;
             }
@@ -102,6 +101,22 @@ public final class PgStatementBuilders {
         PgBuildState last = new PgBuildState(session, sqlMode, intDivide, roundCasts);
         StatementBase rebuilt = last.statements.build(node, text);
         return new Built(rebuilt, last.maxParam, last.parameterParents);
+    }
+
+    /** The part of a statement to analyze for types: a view or CREATE TABLE AS is analyzed through its query. */
+    private static StatementBase analyzable(StatementBase statement) {
+        if (statement instanceof com.starrocks.sql.ast.CreateViewStmt view) {
+            return view.getQueryStatement();
+        }
+        if (statement instanceof com.starrocks.sql.ast.CreateTableAsSelectStmt ctas) {
+            return ctas.getQueryStatement();
+        }
+        if (statement instanceof com.starrocks.sql.ast.QueryStatement || statement instanceof com.starrocks.sql.ast.InsertStmt
+                || statement instanceof com.starrocks.sql.ast.UpdateStmt
+                || statement instanceof com.starrocks.sql.ast.DeleteStmt) {
+            return statement;
+        }
+        return null;
     }
 
     private static boolean isInteger(com.starrocks.sql.ast.expression.Expr e) {
