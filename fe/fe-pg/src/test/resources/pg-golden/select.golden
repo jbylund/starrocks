@@ -259,9 +259,9 @@ select array(select x * 2 from unnest(a.arr) x where x > 1) from a
 FROM `a`
 ----
 select t.tgname, (select u.tgrelid from pg_catalog.pg_trigger u, pg_catalog.pg_partition_ancestors(t.tgrelid) with ordinality as a(relid, depth) where u.tgrelid = a.relid order by a.depth limit 1) from pg_catalog.pg_trigger t
->>> SELECT `t`.`tgname`, (SELECT min_by(`u`.`tgrelid`, `a`.`depth`)
+>>> SELECT `t`.`tgname`, (SELECT `u`.`tgrelid`
 FROM ((VALUES)) `u` , ((VALUES)) `a`(`relid`,`depth`) 
-WHERE `u`.`tgrelid` = `a`.`relid`) AS `tgrelid`
+WHERE `u`.`tgrelid` = `a`.`relid` ORDER BY `a`.`depth` ASC NULLS LAST  LIMIT 1) AS `tgrelid`
 FROM ((VALUES)) `t`
 ----
 select * from pg_catalog.pg_get_keywords() with ordinality as k(w, c, d, n)
@@ -276,15 +276,44 @@ WHERE `p`.`polrelid` = `c`.`oid`) AS `array`
 FROM ((VALUES)) `c`
 ----
 select case when t.tgparentid != 0 then (select u.tgrelid::pg_catalog.regclass from pg_catalog.pg_trigger as u, pg_catalog.pg_partition_ancestors(t.tgrelid) with ordinality as a(relid, depth) where u.tgname = t.tgname and u.tgrelid = a.relid order by a.depth limit 1) end from pg_catalog.pg_trigger t
->>> SELECT CASE WHEN (`t`.`tgparentid` != 0) THEN ((SELECT min_by(CAST(`u`.`tgrelid` AS INT), `a`.`depth`) AS `tgrelid`
+>>> SELECT CASE WHEN (`t`.`tgparentid` != 0) THEN ((SELECT if((count(`a`.`depth`)) > 0, min_by(CAST(`u`.`tgrelid` AS INT), `a`.`depth`), any_value(CAST(`u`.`tgrelid` AS INT))) AS `tgrelid`
 FROM ((VALUES)) `u` , ((VALUES)) `a`(`relid`,`depth`) 
 WHERE (`u`.`tgname` = `t`.`tgname`) AND (`u`.`tgrelid` = `a`.`relid`))) END AS `case`
 FROM ((VALUES)) `t`
 ----
 select t.a, (select u.b from u where u.a = t.a order by u.c desc limit 1), (select u.b from u where u.a = t.a limit 1) from t
->>> SELECT `t`.`a`, (SELECT max_by(`u`.`b`, `u`.`c`)
+>>> SELECT `t`.`a`, (SELECT `u`.`b`
 FROM `u`
-WHERE `u`.`a` = `t`.`a`) AS `b`, (SELECT any_value(`u`.`b`)
+WHERE `u`.`a` = `t`.`a` ORDER BY `u`.`c` DESC NULLS FIRST  LIMIT 1) AS `b`, (SELECT any_value(`u`.`b`)
 FROM `u`
 WHERE `u`.`a` = `t`.`a`) AS `b`
+FROM `t`
+----
+select t.a, (select u.b from u order by u.c limit 1) from t
+>>> SELECT `t`.`a`, (SELECT `u`.`b`
+FROM `u` ORDER BY `u`.`c` ASC NULLS LAST  LIMIT 1) AS `b`
+FROM `t`
+----
+select t.a, (select u.b from u where u.a = t.a order by u.c desc limit 1) from t
+>>> SELECT `t`.`a`, (SELECT `u`.`b`
+FROM `u`
+WHERE `u`.`a` = `t`.`a` ORDER BY `u`.`c` DESC NULLS FIRST  LIMIT 1) AS `b`
+FROM `t`
+----
+select t.a, (select u.b from u where u.a = t.a order by u.c desc nulls last limit 1) from t
+>>> SELECT `t`.`a`, (SELECT if((count(`u`.`c`)) > 0, max_by(`u`.`b`, `u`.`c`), any_value(`u`.`b`))
+FROM `u`
+WHERE `u`.`a` = `t`.`a`) AS `b`
+FROM `t`
+----
+select t.a, (select u.b from u where u.a = t.a order by u.c limit 1) from t
+>>> SELECT `t`.`a`, (SELECT if((count(`u`.`c`)) > 0, min_by(`u`.`b`, `u`.`c`), any_value(`u`.`b`))
+FROM `u`
+WHERE `u`.`a` = `t`.`a`) AS `b`
+FROM `t`
+----
+select t.a, (select u.b from u where u.a = t.a order by u.c nulls first limit 1) from t
+>>> SELECT `t`.`a`, (SELECT `u`.`b`
+FROM `u`
+WHERE `u`.`a` = `t`.`a` ORDER BY `u`.`c` ASC NULLS FIRST  LIMIT 1) AS `b`
 FROM `t`
