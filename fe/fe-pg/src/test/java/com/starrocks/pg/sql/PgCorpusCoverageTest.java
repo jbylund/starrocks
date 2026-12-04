@@ -18,6 +18,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.starrocks.pg.sql.ast.PgParsingException;
 import com.starrocks.qe.SessionVariable;
+import com.starrocks.sql.analyzer.SemanticException;
 import com.starrocks.sql.parser.SqlParser;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -39,9 +40,11 @@ public class PgCorpusCoverageTest {
 
     @Test
     public void testEveryCorpusStatementBuildsOrIsRefusedOnPurpose() throws IOException {
+        PgGoldenTest.ensureContext();
         int total = 0;
         int built = 0;
         int refused = 0;
+        int pgErrors = 0;
         List<String> failures = new ArrayList<>();
         List<String> refusals = new ArrayList<>();
         for (String file : FILES) {
@@ -67,6 +70,13 @@ public class PgCorpusCoverageTest {
                         } else {
                             failures.add(id + " " + e.getMessage() + "\n    " + sql.replace("\n", " "));
                         }
+                    } catch (SemanticException e) {
+                        if (e.getMessage().contains("[pg:")) {
+                            pgErrors++;   // the catalog says the relation is not there: a PG error on purpose
+                            refusals.add(id + " " + e.getMessage());
+                        } else {
+                            failures.add(id + " " + e + "\n    " + sql.replace("\n", " "));
+                        }
                     } catch (RuntimeException e) {
                         failures.add(id + " " + e + "\n    " + sql.replace("\n", " "));
                     }
@@ -77,7 +87,7 @@ public class PgCorpusCoverageTest {
         Files.createDirectories(report.getParent());
         StringBuilder sb = new StringBuilder();
         sb.append("total=").append(total).append(" built=").append(built).append(" refused0A000=").append(refused)
-                .append(" failed=").append(failures.size()).append("\n\nREFUSED\n");
+                .append(" pgError=").append(pgErrors).append(" failed=").append(failures.size()).append("\n\nREFUSED\n");
         refusals.forEach(r -> sb.append(r).append("\n"));
         sb.append("\nFAILED\n");
         failures.forEach(r -> sb.append(r).append("\n"));

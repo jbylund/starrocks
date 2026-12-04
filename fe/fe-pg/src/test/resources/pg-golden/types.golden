@@ -25,7 +25,7 @@ select '1'::int, date '2020-01-02', timestamp '2020-01-02 03:04:05', interval '1
 >>> SELECT CAST('1' AS INT) AS `int4`, CAST('2020-01-02' AS DATE) AS `date`, CAST('2020-01-02 03:04:05' AS DATETIME) AS `timestamp`, interval 1 DAY AS `interval`, interval 2 HOUR AS `interval`
 ----
 select now(), current_timestamp, current_date, current_user
->>> SELECT now() AS `now`, now() AS `current_timestamp`, curdate() AS `current_date`, CURRENT_USER() AS `current_user`
+>>> SELECT now() AS `now`, now() AS `current_timestamp`, curdate() AS `current_date`, 'root' AS `current_user`
 ----
 select '{1,2,3}'::int[], array[1, 2, 3], a[1] from t
 >>> SELECT CAST((['1', '2', '3']) AS ARRAY<INT>) AS `int4`, [1, 2, 3] AS `array`, `a`[1] AS `a`

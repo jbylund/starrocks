@@ -14,9 +14,12 @@
 
 package com.starrocks.pg.sql;
 
+import com.starrocks.catalog.UserIdentity;
 import com.starrocks.pg.compat.CompatSql;
 import com.starrocks.pg.sql.ast.PgParsingException;
+import com.starrocks.qe.ConnectContext;
 import com.starrocks.qe.SessionVariable;
+import com.starrocks.sql.analyzer.SemanticException;
 import com.starrocks.sql.ast.ColWithComment;
 import com.starrocks.sql.ast.ColumnDef;
 import com.starrocks.sql.ast.CreateTableStmt;
@@ -145,7 +148,18 @@ public class PgGoldenTest {
         return sb.toString();
     }
 
+    /** The parser runs inside a connection thread on the FE; a bare context stands in for the leader's read-only view. */
+    static void ensureContext() {
+        if (ConnectContext.get() == null) {
+            ConnectContext ctx = new ConnectContext();
+            ctx.setCurrentUserIdentity(UserIdentity.ROOT);
+            ctx.setQualifiedUser("root");
+            ctx.setThreadLocalInfo();
+        }
+    }
+
     static String run(String pg) {
+        ensureContext();
         SessionVariable sv = new SessionVariable();
         sv.setSqlDialect("postgres");
         try {
@@ -153,6 +167,9 @@ public class PgGoldenTest {
             return stmts.stream().map(PgGoldenTest::render).collect(Collectors.joining(";\n")).stripTrailing();
         } catch (PgParsingException e) {
             return "ERROR " + e.sqlState() + " " + e.getMessage().replaceFirst("^\\[pg:[0-9A-Z]{5}(@\\d+)?\\] ", "");
+        } catch (SemanticException e) {
+            // the catalog provider answers an unknown relation with a PG error that carries its SQLSTATE
+            return "ERROR " + e.getMessage().replaceFirst("^.*?\\[pg:([0-9A-Z]{5})\\] ", "$1 ");
         } catch (RuntimeException e) {
             StackTraceElement[] st = e.getStackTrace();
             return "CRASH " + e + " at " + (st.length > 0 ? st[0] : "") + " / " + (st.length > 1 ? st[1] : "");

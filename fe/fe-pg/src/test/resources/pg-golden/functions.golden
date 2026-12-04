@@ -6,7 +6,7 @@ select substring(a from 1 for 2), substring(a, 2), position('x' in a), overlay(a
 >>> ERROR 0A000 overlay() is not supported
 ----
 select pg_sleep(1), abs(a), ceil(a), floor(a), round(a), round(a, 2), trunc(a), sqrt(a), power(a, 2), mod(a, 2), div(a, 2), sign(a), ln(a), log(a), log(2, a), exp(a), pi() from t
->>> SELECT abs(`a`) AS `abs`, ceil(`a`) AS `ceil`, floor(`a`) AS `floor`, round(`a`) AS `round`, round(`a`, 2) AS `round`, truncate(`a`, 0) AS `trunc`, sqrt(`a`) AS `sqrt`, pow(`a`, 2) AS `power`, mod(`a`, 2) AS `mod`, `a` DIV 2 AS `div`, sign(`a`) AS `sign`, ln(`a`) AS `ln`, log10(`a`) AS `log`, log(2, `a`) AS `log`, exp(`a`) AS `exp`, pi() AS `pi`
+>>> SELECT sleep(1) AS `pg_sleep`, abs(`a`) AS `abs`, ceil(`a`) AS `ceil`, floor(`a`) AS `floor`, round(`a`) AS `round`, round(`a`, 2) AS `round`, truncate(`a`, 0) AS `trunc`, sqrt(`a`) AS `sqrt`, pow(`a`, 2) AS `power`, mod(`a`, 2) AS `mod`, `a` DIV 2 AS `div`, sign(`a`) AS `sign`, ln(`a`) AS `ln`, log10(`a`) AS `log`, log(2, `a`) AS `log`, exp(`a`) AS `exp`, pi() AS `pi`
 FROM `t`
 ----
 select extract(year from a), extract(epoch from a), date_part('month', a), date_trunc('day', a) from t
@@ -26,7 +26,7 @@ select a at time zone 'UTC', timezone('UTC', a) from t
 FROM `t`
 ----
 select concat(a, b), concat_ws(',', a, b), left(a, 2), right(a, 2), repeat(a, 2), reverse(a), lpad(a, 5, 'x'), rpad(a, 5, 'y'), md5(a) from t
->>> SELECT concat(`a`, `b`) AS `concat`, concat_ws(',', `a`, `b`) AS `concat_ws`, left(`a`, 2) AS `left`, right(`a`, 2) AS `right`, repeat(`a`, 2) AS `repeat`, reverse(`a`) AS `reverse`, lpad(`a`, 5, 'x') AS `lpad`, rpad(`a`, 5) AS `rpad`, md5(`a`) AS `md5`
+>>> SELECT concat(`a`, `b`) AS `concat`, concat_ws(',', `a`, `b`) AS `concat_ws`, left(`a`, 2) AS `left`, right(`a`, 2) AS `right`, repeat(`a`, 2) AS `repeat`, reverse(`a`) AS `reverse`, lpad(`a`, 5, 'x') AS `lpad`, rpad(`a`, 5, 'y') AS `rpad`, md5(`a`) AS `md5`
 FROM `t`
 ----
 select bool_and(a), bool_or(a), every(a), count(*), avg(a), min(a), max(a), stddev(a), variance(a) from t
@@ -38,10 +38,10 @@ select array_agg(a), array_length(a, 1), unnest(a), cardinality(a) from t
 FROM `t`
 ----
 select current_schema(), current_database(), version(), pg_backend_pid()
->>> SELECT SCHEMA() AS `current_schema`, CATALOG() AS `current_database`, 'PostgreSQL 14.0 (StarRocks fe-pg)' AS `version`, pg_backend_pid() AS `pg_backend_pid`
+>>> SELECT '' AS `current_schema`, 'default_catalog' AS `current_database`, 'PostgreSQL 14.0 on StarRocks UNKNOWN' AS `version`, 0 AS `pg_backend_pid`
 ----
 select a::regclass, a::regtype::text, 'users'::regclass::oid from t
->>> ERROR 0A000 a cast to regclass without the PG catalog is not supported
+>>> ERROR 42P01 relation "users" does not exist.
 ----
 select my_unknown_function(a) from t
 >>> SELECT my_unknown_function(`a`) AS `my_unknown_function`

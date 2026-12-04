@@ -14,6 +14,7 @@
 
 package com.starrocks.pg.sql;
 
+import com.starrocks.catalog.UserIdentity;
 import com.starrocks.pg.compat.CompatSql;
 import com.starrocks.qe.ConnectContext;
 import com.starrocks.qe.SessionVariable;
@@ -54,6 +55,7 @@ public class PgViewRoundTripTest {
     }
 
     private static List<StatementBase> parse(String sql) {
+        PgGoldenTest.ensureContext();
         SessionVariable sv = new SessionVariable();
         sv.setSqlDialect("postgres");
         return SqlParser.parse(sql, sv);
@@ -98,18 +100,30 @@ public class PgViewRoundTripTest {
     }
 
     @Test
-    public void testParsingDoesNotDependOnAConnectionContext() throws IOException {
+    public void testLeaderParseDoesNotDependOnTheSessionDatabase() throws IOException {
+        // session functions such as current_schema() answer from the session, so they differ by design
         List<String> inputs = goldenInputs("select.golden", "types.golden", "operators.golden", "functions.golden",
                 "dml.golden", "ddl.golden");
-        List<String> without = new ArrayList<>();
-        for (String sql : inputs) {
-            without.add(PgGoldenTest.run(sql));
+        inputs.removeIf(sql -> sql.contains("current_"));
+        PgGoldenTest.ensureContext();
+        ConnectContext first = ConnectContext.get();
+        first.setThreadLocalInfo();
+        List<String> expected = new ArrayList<>();
+        try {
+            for (String sql : inputs) {
+                expected.add(PgGoldenTest.run(sql));
+            }
+        } finally {
+            ConnectContext.remove();
         }
-        ConnectContext ctx = new ConnectContext();
-        ctx.setThreadLocalInfo();
+        // a forwarded statement reaches the leader on a context that is not a PG connection and has other state
+        ConnectContext other = new ConnectContext();
+        other.setCurrentUserIdentity(UserIdentity.ROOT);
+        other.setDatabase("some_other_db");
+        other.setThreadLocalInfo();
         try {
             for (int i = 0; i < inputs.size(); i++) {
-                Assertions.assertEquals(without.get(i), PgGoldenTest.run(inputs.get(i)), inputs.get(i));
+                Assertions.assertEquals(expected.get(i), PgGoldenTest.run(inputs.get(i)), inputs.get(i));
             }
         } finally {
             ConnectContext.remove();
