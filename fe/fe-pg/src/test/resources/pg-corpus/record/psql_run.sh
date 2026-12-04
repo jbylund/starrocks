@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Record psql: the host psql (latest major) and psql 14 from the postgres:14 container.
 set -euo pipefail
+unset CDPATH
 source "$(dirname "$0")/lib.sh"
 HERE="$RECORD_DIR"
 host_psql() { psql -X -h localhost -p "$PG_PORT" -U postgres -d sr -f "$HERE/psql_session.sql" >/dev/null; }

@@ -21,14 +21,14 @@ One JSON object per line, per client file:
 | client | version recorded | notes |
 | --- | --- | --- |
 | psql | host psql 18.6 and psql 14 from the postgres:14 container | meta-commands from `psql_session.sql`, tab completion through a pty (`psql_tab.py`) |
-| pgJDBC | latest (42.7.15) | **Not recorded yet.** `pgjdbc/Record.java` and `pgjdbc_run.sh` are written but were never run: the sr-dev Maven cannot download the driver (the repositories in `~/.m2/settings.xml` answer 403 for plugins). Put a pgJDBC jar on disk and run `PGJDBC_JAR=/path/to/postgresql-42.7.15.jar ./pgjdbc_run.sh`, or fix the Maven credentials. |
+| pgJDBC | 42.7.15 (latest), default and `preferQueryMode=simple` | `pgjdbc/Record.java`: `DatabaseMetaData` calls, prepared statements with parameters, `setFetchSize`, `Statement.cancel()`, transactions, batch. `getSuperTables` and `getAttributes` are not implemented by the driver. The statement `''` (pgjdbc-048) is `Connection.isValid`'s empty query; replay leaves its columns empty. Run with `PGJDBC_JAR=<jar under the scratch tree>` (the sr-dev container mounts only the scratch tree). |
 | psycopg 3 | 3.3.9 (binary) | `psycopg3_run.py` |
 | psycopg2 | 2.9.13 | `psycopg2_run.py` |
 | SQLAlchemy | 2.0.58, with the `psycopg` and `psycopg2` drivers | `sqlalchemy_run.py`; `inspect()` calls, `MetaData.reflect`, Core and ORM selects |
 | DBeaver, Metabase, Grafana | deferred | agreed with the project owner; they need the GUI tools or their APIs |
 | pgx (Go) | deferred | in the WS5 matrix but outside the v1 scope for this phase |
 
-Settings sent in the startup packet (pgJDBC's `extra_float_digits`, `client_encoding`, `DateStyle`, `application_name`) never appear as statements, so they are not in the log. They come from the driver documentation and the pgJDBC run, once it exists.
+Settings sent in the startup packet (pgJDBC's `extra_float_digits`, `client_encoding`, `DateStyle`, `application_name`) never appear as statements, so they are not in the log. pgJDBC's startup parameters are not captured either.
 
 ## Re-recording
 

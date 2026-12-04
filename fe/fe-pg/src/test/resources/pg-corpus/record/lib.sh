@@ -4,6 +4,7 @@
 export PG_NAME=${PG_NAME:-fepg-ws4-pg}
 export PG_PORT=${PG_PORT:-56401}
 export PGPASSWORD=fepg
+unset CDPATH
 RECORD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$RECORD_DIR/../../../../../../.." && pwd)"
 RAW_DIR=${RAW_DIR:-$REPO_ROOT/.venv-fepg/raw}

@@ -2,6 +2,7 @@
 # Re-record the whole corpus: fresh Postgres 14, every client, then build the jsonl files and ranking.md.
 # Skip pgJDBC with SKIP_PGJDBC=1 (needs a pgJDBC jar: see README.md).
 set -euo pipefail
+unset CDPATH
 HERE="$(cd "$(dirname "$0")" && pwd)"
 source "$HERE/lib.sh"
 rm -f "$RAW_DIR"/*.log

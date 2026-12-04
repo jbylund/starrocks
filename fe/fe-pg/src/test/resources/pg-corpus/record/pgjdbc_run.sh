@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Record pgJDBC (latest) with JDK 21 and Maven from the sr-dev container.
+# The sr-dev container only mounts the scratch tree, so the jar must live under it.
 # Needs the Postgres container to be reachable as host.docker.internal:$PG_PORT.
 set -euo pipefail
+unset CDPATH
 source "$(dirname "$0")/lib.sh"
 VER=${PGJDBC_VERSION:-42.7.15}
 LIB=$REPO_ROOT/.venv-fepg/pgjdbc

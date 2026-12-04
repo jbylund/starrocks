@@ -3,6 +3,7 @@
 # log_statement=all logs simple statements as "statement: ..." and extended-protocol
 # executions as "execute <name>: ..." with a DETAIL line carrying the bound parameters.
 set -euo pipefail
+unset CDPATH
 HERE="$(cd "$(dirname "$0")" && pwd)"
 NAME=${PG_NAME:-fepg-ws4-pg}
 NET=${PG_NET:-fepg-ws4-net}

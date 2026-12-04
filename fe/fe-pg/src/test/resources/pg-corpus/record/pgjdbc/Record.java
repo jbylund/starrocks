@@ -42,7 +42,6 @@ public class Record {
         md.getStringFunctions();
         md.getSystemFunctions();
         md.getTimeDateFunctions();
-        md.getMaxNameLength();
         md.getMaxColumnNameLength();
         md.getDefaultTransactionIsolation();
 
@@ -100,9 +99,9 @@ public class Record {
         mark("DatabaseMetaData.getClientInfoProperties");
         drain(md.getClientInfoProperties());
         mark("DatabaseMetaData.getSuperTables");
-        drain(md.getSuperTables(null, "public", "%"));
+        try { drain(md.getSuperTables(null, "public", "%")); } catch (SQLFeatureNotSupportedException e) { System.out.println("not implemented: getSuperTables"); }
         mark("DatabaseMetaData.getAttributes");
-        drain(md.getAttributes(null, "public", "%", "%"));
+        try { drain(md.getAttributes(null, "public", "%", "%")); } catch (SQLFeatureNotSupportedException e) { System.out.println("not implemented: getAttributes"); }
 
         mark("simple Statement query and ResultSetMetaData");
         try (Statement st = c.createStatement(); ResultSet rs = st.executeQuery("SELECT * FROM sales.orders")) {
@@ -159,7 +158,9 @@ public class Record {
         }
         c.commit();
         mark("transaction control");
+        c.setAutoCommit(true);
         c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+        c.setAutoCommit(false);
         c.setReadOnly(true);
         try (Statement st = c.createStatement()) {
             drain(st.executeQuery("SELECT count(*) FROM public.users"));
