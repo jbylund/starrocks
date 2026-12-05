@@ -1,0 +1,49 @@
+insert into t (a, b) values (1, 'x'), (2, 'y')
+>>> INSERT INTO `t` (`a`,`b`) VALUES(1, 'x'), (2, 'y')
+----
+insert into t values (1, 'x')
+>>> INSERT INTO `t` VALUES(1, 'x')
+----
+insert into s.t (a) select a from u
+>>> INSERT INTO `s`.`t` (`a`) SELECT `a`
+FROM `u`
+----
+insert into t (a, b) values ($1, $2)
+>>> INSERT INTO `t` (`a`,`b`) VALUES(?, ?)
+----
+insert into t (id, v) values (1, 2) on conflict (id) do update set v = excluded.v
+>>> INSERT INTO `t` (`id`,`v`) VALUES(1, 2)
+----
+insert into t (id) values (1) on conflict do nothing
+>>> ERROR 0A000 ON CONFLICT DO NOTHING is not supported
+----
+insert into t (a) values (1) returning a
+>>> ERROR 0A000 RETURNING is not supported
+----
+update t set a = 1, b = 'x' where id = 2
+>>> UPDATE t SET a = 1, b = 'x' WHERE `id` = 2
+----
+update t set a = u.a from u where t.id = u.id
+>>> UPDATE t SET a = `u`.`a` FROM `u` WHERE `t`.`id` = `u`.`id`
+----
+update t set a = 1 returning a
+>>> ERROR 0A000 RETURNING is not supported
+----
+delete from t where id = 1
+>>> DELETE FROM t WHERE `id` = 1
+----
+delete from t using u where t.id = u.id
+>>> DELETE FROM t USING `u` WHERE `t`.`id` = `u`.`id`
+----
+delete from t
+>>> DELETE FROM t
+----
+explain select 1
+>>> EXPLAIN NORMAL SELECT 1 AS `?column?`
+----
+explain analyze select 1
+>>> EXPLAIN ANALYZE SELECT 1 AS `?column?`
+----
+explain (verbose) select a from t
+>>> EXPLAIN VERBOSE SELECT `a`
+FROM `t`

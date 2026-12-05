@@ -1,0 +1,319 @@
+select 1
+>>> SELECT 1 AS `?column?`
+----
+select 1 as a, 'x' as b, 1.5, true, null
+>>> SELECT 1 AS `a`, 'x' AS `b`, 1.5 AS `?column?`, TRUE AS `?column?`, CAST(NULL AS VARCHAR(1048576)) AS `?column?`
+----
+select u.id, u.name from public.users u where u.age > 21 and u.name like 'a%' order by u.id desc limit 10 offset 5
+>>> SELECT `u`.`id`, `u`.`name`
+FROM `public`.`users` AS `u`
+WHERE (`u`.`age` > 21) AND (`u`.`name` LIKE 'a%') ORDER BY `u`.`id` DESC NULLS FIRST  LIMIT 5, 10
+----
+select id from users order by name nulls last
+>>> SELECT `id`
+FROM `users` ORDER BY `name` ASC NULLS LAST
+----
+select "Id", Name from "Users"
+>>> SELECT `Id`, `name`
+FROM `Users`
+----
+select a, count(*) from t group by a having count(*) > 1 order by 2
+>>> SELECT `a`, count(*) AS `count`
+FROM `t`
+GROUP BY `a`
+HAVING (count(*)) > 1 ORDER BY 2 ASC NULLS LAST
+----
+select distinct a, b from t
+>>> SELECT DISTINCT `a`, `b`
+FROM `t`
+----
+select * from a join b on a.id = b.id left join c using (id)
+>>> SELECT *
+FROM `a` INNER JOIN `b` ON `a`.`id` = `b`.`id` LEFT OUTER JOIN `c` USING (`id`)
+----
+select * from a cross join b
+>>> SELECT *
+FROM `a` CROSS JOIN `b`
+----
+select * from (select 1 as x) s
+>>> SELECT *
+FROM (SELECT 1 AS `x`) `s`
+----
+with c as (select 1 as x) select * from c
+>>> WITH `c` AS (SELECT 1 AS `x`) SELECT *
+FROM `c`
+----
+select a from t1 union all select a from t2 union select a from t3
+>>> SELECT `a`
+FROM `t1` UNION ALL SELECT `a`
+FROM `t2` UNION SELECT `a`
+FROM `t3`
+----
+select a from t1 intersect select a from t2 except select a from t3
+>>> SELECT `a`
+FROM `t1` INTERSECT SELECT `a`
+FROM `t2` EXCEPT SELECT `a`
+FROM `t3`
+----
+values (1, 'a'), (2, 'b')
+>>> (VALUES(1, 'a'), (2, 'b'))
+----
+select * from generate_series(1, 3) g
+>>> SELECT *
+FROM TABLE(generate_series(1,3)) g(`g`)
+----
+select a from t where a in (1, 2, 3) and b not in (select b from u) and c between 1 and 2
+>>> SELECT `a`
+FROM `t`
+WHERE ((`a` IN (1, 2, 3)) AND (NOT (`b` IN (((SELECT `b`
+FROM `u`)))))) AND (`c` BETWEEN 1 AND 2)
+----
+select exists (select 1 from t), (select max(a) from t)
+>>> SELECT EXISTS (SELECT 1 AS `?column?`
+FROM `t`) AS `exists`, (SELECT max(`a`) AS `max`
+FROM `t`) AS `max`
+----
+select case when a > 1 then 'x' else 'y' end, case a when 1 then 'o' end from t
+>>> SELECT CASE WHEN (`a` > 1) THEN 'x' ELSE 'y' END AS `case`, CASE `a` WHEN 1 THEN 'o' END AS `case`
+FROM `t`
+----
+select a from t where a is null or b is not null or c is distinct from d
+>>> SELECT `a`
+FROM `t`
+WHERE ((`a` IS NULL) OR (`b` IS NOT NULL)) OR (NOT (`c` <=> `d`))
+----
+select count(distinct a), sum(b) filter (where c > 0), string_agg(a, ',' order by a) from t
+>>> SELECT count(DISTINCT `a`) AS `count`, sum(if(`c` > 0, `b`, NULL)) AS `sum`, group_concat(`a` ORDER BY `a` ASC NULLS LAST SEPARATOR ',') AS `string_agg`
+FROM `t`
+----
+select a, row_number() over (partition by b order by c), sum(d) over (order by e rows between 1 preceding and current row) from t
+>>> SELECT `a`, row_number() OVER (PARTITION BY `b` ORDER BY `c` ASC NULLS LAST ) AS `row_number`, sum(`d`) OVER (ORDER BY `e` ASC NULLS LAST ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS `sum`
+FROM `t`
+----
+select * from t where a = $1 and b > $2
+>>> SELECT *
+FROM `t`
+WHERE (`a` = (?)) AND (`b` > (?))
+----
+select * from t limit '5'::int4 offset '2'::int4
+>>> SELECT *
+FROM `t` LIMIT 2, 5
+----
+select 1 /* c */ -- trailing
+>>> SELECT 1 AS `?column?`
+----
+select 1 from
+>>> ERROR 42601 syntax error at end of input
+----
+select id from t order by id offset 20
+>>> SELECT `id`
+FROM `t` ORDER BY `id` ASC NULLS LAST  LIMIT 20, 4611686018427387903
+----
+select id from t where city = any ('{Boston,Tokyo}')
+>>> SELECT `id`
+FROM `t`
+WHERE `city` IN ('Boston', 'Tokyo')
+----
+select public.t.a from public.t
+>>> SELECT `public`.`t`.`a`
+FROM `public`.`t`
+----
+select pg_catalog.pg_class.oid from pg_catalog.pg_class where pg_catalog.pg_class.relname = 'x'
+>>> SELECT `pg_class`.`oid`
+FROM ((VALUES)) `pg_class`
+WHERE `pg_class`.`relname` = 'x'
+----
+select t.a, (select max(u.b) from u where u.a = t.a and u.flag) from t
+>>> SELECT `t`.`a`, (SELECT max(`u`.`b`) AS `max`
+FROM `u`
+WHERE (`u`.`a` = `t`.`a`) AND `u`.`flag`) AS `max`
+FROM `t`
+----
+select t.a, (select u.b from u where u.a = t.a and u.c <> t.c) from t
+>>> SELECT `t`.`a`, `__pg_sq1`.`__v` AS `b`
+FROM `t` LEFT OUTER JOIN (SELECT `u`.`b` AS `__v`, `u`.`a` AS `__c0`, `u`.`c` AS `__c1`
+FROM `u`) `__pg_sq1` ON (`__pg_sq1`.`__c0` = `t`.`a`) AND (`__pg_sq1`.`__c1` != `t`.`c`)
+----
+select array(select u.b from u where u.a = 1 order by u.b desc)
+>>> SELECT (SELECT array_agg(`u`.`b` ORDER BY `u`.`b` DESC NULLS FIRST)
+FROM `u`
+WHERE `u`.`a` = 1) AS `array`
+----
+select a.attname, (select array(select i.x from i where i.id = a.attrelid order by i.x)) from a
+>>> SELECT `a`.`attname`, (SELECT (SELECT array_agg(`i`.`x` ORDER BY `i`.`x` ASC NULLS LAST)
+FROM `i`
+WHERE `i`.`id` = `a`.`attrelid`) AS `array`) AS `array`
+FROM `a`
+----
+select x, n from information_schema._pg_expandarray(array[1,2,3]) as s
+>>> SELECT `x`, `n`
+FROM TABLE(unnest([1, 2, 3],array_generate(1, array_length([1, 2, 3])))) s(`x`,`n`)
+----
+select * from unnest(array[1,2]) with ordinality as t(v, i)
+>>> SELECT *
+FROM TABLE(unnest([1, 2],array_generate(1, array_length([1, 2])))) t(`v`,`i`)
+----
+select a from t where a like 'x\_%' escape '\'
+>>> SELECT `a`
+FROM `t`
+WHERE `a` LIKE 'x\\_%'
+----
+select a from t where a like 'x#_%' escape '#'
+>>> SELECT `a`
+FROM `t`
+WHERE `a` LIKE 'x\\_%'
+----
+select a from t where a not like 'x!%' escape '!'
+>>> SELECT `a`
+FROM `t`
+WHERE NOT (`a` LIKE 'x\\%')
+----
+select now() + interval '1 year 2 mons 3 days'
+>>> SELECT now() + INTERVAL 1 YEAR + INTERVAL 2 MONTH + INTERVAL 3 DAY AS `?column?`
+----
+select ts - interval '1 day 02:00:00' from t
+>>> ERROR 0A000 the interval '1 day 02:00:00' (only a single unit is supported) is not supported
+----
+select json_build_object('a', 1)
+>>> SELECT json_object('a', 1) AS `json_build_object`
+----
+select t.a, (select json_build_object('x', u.b, 'y', t.c) from u where u.k = t.k and t.flag <> 'n') from t
+>>> SELECT `t`.`a`, CASE WHEN (`__pg_sq1`.`__v` IS NOT NULL) THEN (json_object('x', `__pg_sq1`.`__c1`, 'y', `t`.`c`)) END AS `json_build_object`
+FROM `t` LEFT OUTER JOIN (SELECT 1 AS `__v`, `u`.`k` AS `__c0`, `u`.`b` AS `__c1`
+FROM `u`) `__pg_sq1` ON (`__pg_sq1`.`__c0` = `t`.`k`) AND (`t`.`flag` != 'n')
+----
+select null as a, 1 as b union all select null, 2
+>>> SELECT CAST(NULL AS VARCHAR(1048576)) AS `a`, 1 AS `b` UNION ALL SELECT CAST(NULL AS VARCHAR(1048576)) AS `?column?`, 2 AS `?column?`
+----
+select null as a union all select 1
+>>> SELECT NULL AS `a` UNION ALL SELECT 1 AS `?column?`
+----
+select case when x then 1 else y end, case when x then 1 end, case when x then 1 else 2 end, y::oid, case when x then 1 else y::int end from t
+>>> SELECT CASE WHEN `x` THEN 1 ELSE `y` END AS `y`, CASE WHEN `x` THEN 1 END AS `case`, CASE WHEN `x` THEN 1 ELSE 2 END AS `case`, CAST(`y` AS BIGINT) AS `y`, CASE WHEN `x` THEN 1 ELSE (CAST(`y` AS INT)) END AS `y`
+FROM `t`
+----
+select indexrelid from pg_catalog.pg_index where indkey = '{0}'
+>>> SELECT `indexrelid`
+FROM ((VALUES)) `pg_index`
+WHERE `indkey` = (CAST((['0']) AS ARRAY<INT>))
+----
+select indexrelid from pg_catalog.pg_index where '{1,2}' = indkey
+>>> SELECT `indexrelid`
+FROM ((VALUES)) `pg_index`
+WHERE (CAST((['1', '2']) AS ARRAY<INT>)) = `indkey`
+----
+select indexrelid from pg_catalog.pg_index where indkey = '{}'
+>>> SELECT `indexrelid`
+FROM ((VALUES)) `pg_index`
+WHERE `indkey` = (CAST(([]) AS ARRAY<INT>))
+----
+select indexrelid from pg_catalog.pg_index where indkey = '{1,2}'::int2vector
+>>> SELECT `indexrelid`
+FROM ((VALUES)) `pg_index`
+WHERE `indkey` = (CAST((['1', '2']) AS ARRAY<SMALLINT>))
+----
+select indexrelid from pg_catalog.pg_index where indoption = '{1,2}'::int[]
+>>> SELECT `indexrelid`
+FROM ((VALUES)) `pg_index`
+WHERE `indoption` = (CAST((['1', '2']) AS ARRAY<INT>))
+----
+select 1::int8::pg_catalog.oid, 1::int4::text, case when true then 1 else 'x'::text end
+>>> SELECT CAST((CAST(1 AS BIGINT)) AS BIGINT) AS `oid`, CAST((CAST(1 AS INT)) AS VARCHAR(1048576)) AS `text`, CASE WHEN TRUE THEN 1 ELSE (CAST('x' AS VARCHAR(1048576))) END AS `case`
+----
+select null, 1, null as b
+>>> SELECT CAST(NULL AS VARCHAR(1048576)) AS `?column?`, 1 AS `?column?`, CAST(NULL AS VARCHAR(1048576)) AS `b`
+----
+select * from t limit $1::integer offset $2::integer
+>>> SELECT *
+FROM `t` LIMIT 1, 1
+----
+select * from t limit 5::integer
+>>> SELECT *
+FROM `t` LIMIT 5
+----
+select i.indoption[2], i.indkey[0], i.indkey[n], a.b[1], a.b[n] from pg_catalog.pg_index i, a
+>>> SELECT `i`.`indoption`[if((2 + 1) >= 1, 2 + 1, NULL)] AS `indoption`, `i`.`indkey`[if((0 + 1) >= 1, 0 + 1, NULL)] AS `indkey`, `i`.`indkey`[if((`n` + 1) >= 1, `n` + 1, NULL)] AS `indkey`, `a`.`b`[1] AS `b`, `a`.`b`[if(`n` >= 1, `n`, NULL)] AS `b`
+FROM ((VALUES)) `i` , `a`
+----
+select tmp.o[1] from (select i.indoption as o from pg_catalog.pg_index i) tmp
+>>> SELECT `tmp`.`o`[if((1 + 1) >= 1, 1 + 1, NULL)] AS `o`
+FROM (SELECT `i`.`indoption` AS `o`
+FROM ((VALUES)) `i`) `tmp`
+----
+select pol.polname, case when pol.polroles = '{0}' then null else array(select rolname from pg_catalog.pg_roles where oid = any (pol.polroles) order by 1) end from pg_catalog.pg_policy pol
+>>> SELECT `pol`.`polname`, CASE WHEN (`pol`.`polroles` = (CAST((['0']) AS ARRAY<INT>))) THEN NULL ELSE (array_filter((SELECT array_agg(`rolname` ORDER BY `rolname` ASC NULLS LAST)
+FROM ((VALUES('root', TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, -1, '********', NULL, TRUE, NULL, 10))) `pg_roles`), array_map(__pg_k -> array_contains(`pol`.`polroles`, `__pg_k`), (SELECT array_agg(`oid` ORDER BY `rolname` ASC NULLS LAST)
+FROM ((VALUES('root', TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, -1, '********', NULL, TRUE, NULL, 10))) `pg_roles`)))) END AS `array`
+FROM ((VALUES)) `pol`
+----
+select tmp.a from (select null as a, 1 as b) tmp
+>>> SELECT `tmp`.`a`
+FROM (SELECT CAST(NULL AS VARCHAR(1048576)) AS `a`, 1 AS `b`) `tmp`
+----
+select c.relname, array_to_string(c.reloptions || array(select 'toast.' || x from pg_catalog.unnest(tc.reloptions) x), ', ') from pg_catalog.pg_class c left join pg_catalog.pg_class tc on c.reltoastrelid = tc.oid
+>>> SELECT `c`.`relname`, array_join(if(`c`.`reloptions` IS NULL, array_map(x -> concat('toast.', `x`), `tc`.`reloptions`), if((array_map(x -> concat('toast.', `x`), `tc`.`reloptions`)) IS NULL, `c`.`reloptions`, array_concat(`c`.`reloptions`, array_map(x -> concat('toast.', `x`), `tc`.`reloptions`)))), ', ') AS `array_to_string`
+FROM ((VALUES)) `c` LEFT OUTER JOIN ((VALUES)) `tc` ON `c`.`reltoastrelid` = `tc`.`oid`
+----
+select array(select x * 2 from unnest(a.arr) x where x > 1) from a
+>>> SELECT array_map(x -> `x` * 2, array_filter(`a`.`arr`, array_map(x -> `x` > 1, `a`.`arr`))) AS `array`
+FROM `a`
+----
+select t.tgname, (select u.tgrelid from pg_catalog.pg_trigger u, pg_catalog.pg_partition_ancestors(t.tgrelid) with ordinality as a(relid, depth) where u.tgrelid = a.relid order by a.depth limit 1) from pg_catalog.pg_trigger t
+>>> SELECT `t`.`tgname`, (SELECT `u`.`tgrelid`
+FROM ((VALUES)) `u` , ((VALUES)) `a`(`relid`,`depth`) 
+WHERE `u`.`tgrelid` = `a`.`relid` ORDER BY `a`.`depth` ASC NULLS LAST  LIMIT 1) AS `tgrelid`
+FROM ((VALUES)) `t`
+----
+select * from pg_catalog.pg_get_keywords() with ordinality as k(w, c, d, n)
+>>> ERROR 0A000 WITH ORDINALITY on pg_get_keywords() is not supported
+----
+select array(select p.polname || case when p.polroles <> '{0}' then array_to_string(array(select rolname from pg_catalog.pg_roles where oid = any (p.polroles) order by 1), ', ') else '' end from pg_catalog.pg_policy p where p.polrelid = c.oid) from pg_catalog.pg_class c
+>>> SELECT (SELECT array_agg(concat(`p`.`polname`, CASE WHEN (`p`.`polroles` != (CAST((['0']) AS ARRAY<INT>))) THEN (array_join(array_filter((SELECT array_agg(`rolname` ORDER BY `rolname` ASC NULLS LAST)
+FROM ((VALUES('root', TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, -1, '********', NULL, TRUE, NULL, 10))) `pg_roles`), array_map(__pg_k -> array_contains(`p`.`polroles`, `__pg_k`), (SELECT array_agg(`oid` ORDER BY `rolname` ASC NULLS LAST)
+FROM ((VALUES('root', TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, -1, '********', NULL, TRUE, NULL, 10))) `pg_roles`))), ', ')) ELSE '' END)) AS `?column?`
+FROM ((VALUES)) `p`
+WHERE `p`.`polrelid` = `c`.`oid`) AS `array`
+FROM ((VALUES)) `c`
+----
+select case when t.tgparentid != 0 then (select u.tgrelid::pg_catalog.regclass from pg_catalog.pg_trigger as u, pg_catalog.pg_partition_ancestors(t.tgrelid) with ordinality as a(relid, depth) where u.tgname = t.tgname and u.tgrelid = a.relid order by a.depth limit 1) end from pg_catalog.pg_trigger t
+>>> SELECT CASE WHEN (`t`.`tgparentid` != 0) THEN ((SELECT if((count(`a`.`depth`)) > 0, min_by(CAST(`u`.`tgrelid` AS INT), `a`.`depth`), any_value(CAST(`u`.`tgrelid` AS INT))) AS `tgrelid`
+FROM ((VALUES)) `u` , ((VALUES)) `a`(`relid`,`depth`) 
+WHERE (`u`.`tgname` = `t`.`tgname`) AND (`u`.`tgrelid` = `a`.`relid`))) END AS `case`
+FROM ((VALUES)) `t`
+----
+select t.a, (select u.b from u where u.a = t.a order by u.c desc limit 1), (select u.b from u where u.a = t.a limit 1) from t
+>>> SELECT `t`.`a`, (SELECT `u`.`b`
+FROM `u`
+WHERE `u`.`a` = `t`.`a` ORDER BY `u`.`c` DESC NULLS FIRST  LIMIT 1) AS `b`, (SELECT any_value(`u`.`b`)
+FROM `u`
+WHERE `u`.`a` = `t`.`a`) AS `b`
+FROM `t`
+----
+select t.a, (select u.b from u order by u.c limit 1) from t
+>>> SELECT `t`.`a`, (SELECT `u`.`b`
+FROM `u` ORDER BY `u`.`c` ASC NULLS LAST  LIMIT 1) AS `b`
+FROM `t`
+----
+select t.a, (select u.b from u where u.a = t.a order by u.c desc limit 1) from t
+>>> SELECT `t`.`a`, (SELECT `u`.`b`
+FROM `u`
+WHERE `u`.`a` = `t`.`a` ORDER BY `u`.`c` DESC NULLS FIRST  LIMIT 1) AS `b`
+FROM `t`
+----
+select t.a, (select u.b from u where u.a = t.a order by u.c desc nulls last limit 1) from t
+>>> SELECT `t`.`a`, (SELECT if((count(`u`.`c`)) > 0, max_by(`u`.`b`, `u`.`c`), any_value(`u`.`b`))
+FROM `u`
+WHERE `u`.`a` = `t`.`a`) AS `b`
+FROM `t`
+----
+select t.a, (select u.b from u where u.a = t.a order by u.c limit 1) from t
+>>> SELECT `t`.`a`, (SELECT if((count(`u`.`c`)) > 0, min_by(`u`.`b`, `u`.`c`), any_value(`u`.`b`))
+FROM `u`
+WHERE `u`.`a` = `t`.`a`) AS `b`
+FROM `t`
+----
+select t.a, (select u.b from u where u.a = t.a order by u.c nulls first limit 1) from t
+>>> SELECT `t`.`a`, (SELECT `u`.`b`
+FROM `u`
+WHERE `u`.`a` = `t`.`a` ORDER BY `u`.`c` ASC NULLS FIRST  LIMIT 1) AS `b`
+FROM `t`

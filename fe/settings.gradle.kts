@@ -24,5 +24,6 @@ include(
     "plugin:spark-dpp",
     "plugin:hive-udf",
     "fe-core",
+    "fe-pg",
     "fe-server"
 )

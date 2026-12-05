@@ -1,0 +1,268 @@
+# fe-pg nightly: merge upstream main into fe-pg, run the diff guard and the watched-entry-point check, build,
+# start the compose cluster, run the suites, and file ONE routed issue when the run is red.
+# Runs only on jbylund/starrocks. It must never run on the upstream repository.
+#
+# Repository variables (Settings > Variables), all optional:
+#   FEPG_BUILT_MILESTONE  highest milestone implemented (M0..M3, default M0). Checks needing a later milestone
+#                         are expected failures.
+#   FEPG_CORPUS_MIN_RATE  minimum corpus replay pass rate per client (default 0).
+name: fe-pg nightly
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+    - cron: "23 4 * * 0"
+  workflow_dispatch:
+    inputs:
+      push_merge:
+        description: "Push the merge of upstream main into fe-pg when everything is green"
+        type: boolean
+        default: false
+      benchmark:
+        description: "Also run the (non-gating) benchmark"
+        type: boolean
+        default: false
+
+concurrency:
+  group: fe-pg-nightly
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+env:
+  UPSTREAM_REPO: StarRocks/starrocks
+
+jobs:
+  nightly:
+    name: Merge upstream, build, test
+    if: github.repository == 'jbylund/starrocks'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      BUILT: ${{ vars.FEPG_BUILT_MILESTONE || 'M0' }}
+      RESULTS: ${{ github.workspace }}/fepg-results
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fe-pg
+          fetch-depth: 0
+
+      - name: Prepare
+        run: |
+          mkdir -p "$RESULTS"
+          git config user.name "fe-pg nightly"
+          git config user.email "fe-pg-nightly@users.noreply.github.com"
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --no-tags upstream main
+          echo "UPSTREAM_OLD=$(git merge-base upstream/main HEAD)" >> "$GITHUB_ENV"
+          echo "UPSTREAM_NEW=$(git rev-parse upstream/main)" >> "$GITHUB_ENV"
+
+      - name: Merge upstream main
+        id: merge
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          # A conflict means someone edited a core file: a policy failure in its own right.
+          git merge --no-edit upstream/main 2>&1 | tee "$RESULTS/merge.log"
+
+      - name: Diff guard
+        id: guard
+        if: steps.merge.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          test/fe-pg/ci/diff_guard.sh --upstream upstream/main --head HEAD 2>&1 | tee "$RESULTS/guard.log"
+
+      - name: Watch mirrored entry points
+        id: watch
+        if: steps.merge.outcome == 'success'
+        run: |
+          rc=0
+          test/fe-pg/ci/watch_entrypoints.sh "$UPSTREAM_OLD" "$UPSTREAM_NEW" > "$RESULTS/watch.log" 2>&1 || rc=$?
+          cat "$RESULTS/watch.log"
+          if [ "$rc" = 3 ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" != 0 ]; then
+            exit "$rc"
+          fi
+
+      - name: Issue for WS2 when a watched entry point changed upstream
+        if: steps.watch.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh label create ws2 --color 0E8A16 --force
+          {
+            echo "Upstream changed a method fe-pg mirrors or drives. The build may still be green."
+            echo
+            cat "$RESULTS/watch.log"
+            echo
+            echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > "$RESULTS/watch-issue.md"
+          gh issue create --title "[fe-pg nightly] watched entry point changed upstream (${UPSTREAM_NEW:0:11})" --body-file "$RESULTS/watch-issue.md" --label ws2
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: fe-pg-m2-${{ hashFiles('fe/**/pom.xml') }}
+          restore-keys: fe-pg-m2-
+
+      - name: Build FE (./build.sh --fe in the dev-env image)
+        id: build
+        if: steps.merge.outcome == 'success' && steps.guard.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD:$PWD" -v "$HOME/.m2:/root/.m2" -w "$PWD" \
+            -e STARROCKS_THIRDPARTY=/var/local/thirdparty -e MAVEN_OPTS=-Xmx6g \
+            starrocks/dev-env-ubuntu:latest ./build.sh --fe 2>&1 | tee "$RESULTS/build.log"
+
+      - name: fe-pg unit tests
+        id: unit
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          if [ ! -f fe/fe-pg/pom.xml ]; then
+            echo "fe/fe-pg does not exist yet; skipping" | tee "$RESULTS/unit.log"
+            exit 0
+          fi
+          docker run --rm -v "$PWD:$PWD" -v "$HOME/.m2:/root/.m2" -w "$PWD" \
+            -e STARROCKS_THIRDPARTY=/var/local/thirdparty -e MAVEN_OPTS=-Xmx6g \
+            starrocks/dev-env-ubuntu:latest \
+            bash -c "cd fe && mvn -B -pl fe-pg -am -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false -Dtest='com.starrocks.pg.**' test" 2>&1 | tee "$RESULTS/unit.log"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install harness dependencies
+        run: |
+          python -m venv .venv-fepg
+          .venv-fepg/bin/pip install -r test/fe-pg/requirements.txt
+          python -m venv .venv-fepg/sqlt
+          .venv-fepg/sqlt/bin/pip install -r test/requirements.txt -r test/fe-pg/requirements.txt
+
+      - name: Start the cluster
+        id: cluster
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          PGFLAG=""
+          if [ -f fe/fe-pg/pom.xml ]; then PGFLAG="--pg"; fi
+          test/fe-pg/cluster/up.sh --output output $PGFLAG 2>&1 | tee "$RESULTS/cluster.log"
+
+      - name: Load seed data
+        if: steps.cluster.outcome == 'success'
+        run: PYTHONPATH=test/fe-pg .venv-fepg/bin/python -m fepg.seed both
+
+      - name: Client smoke
+        id: smoke
+        if: steps.cluster.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          export FEPG_SMOKE_SKIP_LOAD=1
+          test/fe-pg/clients/run_smoke.sh --kind fepg --built "$BUILT" --json-out "$RESULTS/smoke.json" 2>&1 | tee "$RESULTS/smoke.log"
+
+      - name: MySQL-port differential
+        id: diff_mysql
+        if: steps.cluster.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          rc=0
+          for proto in simple extended binary; do
+            .venv-fepg/bin/python test/fe-pg/diff_mysql/run_diff.py --protocol "$proto" --built "$BUILT" --json-out "$RESULTS/diff_mysql_$proto.json" 2>&1 | tee -a "$RESULTS/diff_mysql.log" || rc=1
+          done
+          exit $rc
+
+      - name: Postgres differential
+        id: diff_pg
+        if: steps.cluster.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          .venv-fepg/bin/python test/fe-pg/diff_pg/run_diff.py --load --built "$BUILT" --json-out "$RESULTS/diff_pg.json" 2>&1 | tee "$RESULTS/diff_pg.log"
+
+      - name: Catalog corpus replay
+        id: corpus
+        if: steps.cluster.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          .venv-fepg/bin/python test/fe-pg/corpus_replay/replay.py --min-pass-rate "${{ vars.FEPG_CORPUS_MIN_RATE || '0' }}" --json-out "$RESULTS/corpus.json" 2>&1 | tee "$RESULTS/corpus.log"
+
+      - name: SQL tester cases over the PG port (M2 and later)
+        id: sqltest
+        if: steps.cluster.outcome == 'success' && (vars.FEPG_BUILT_MILESTONE == 'M2' || vars.FEPG_BUILT_MILESTONE == 'M3')
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          .venv-fepg/sqlt/bin/python test/fe-pg/sqltester/run_pg.py --skip_reruns 2>&1 | tee "$RESULTS/sqltest.log"
+
+      - name: Benchmark (not a gate; weekly, or on request)
+        if: steps.cluster.outcome == 'success' && (github.event.schedule == '23 4 * * 0' || inputs.benchmark)
+        continue-on-error: true
+        run: .venv-fepg/bin/python test/fe-pg/bench/run_bench.py --load --out "$RESULTS/bench.json"
+
+      - name: Collect cluster logs
+        if: always() && steps.cluster.outcome != 'skipped'
+        run: |
+          for c in fe-leader fe-follower fe-observer be postgres; do
+            docker logs "fepg-ws5-$c" > "$RESULTS/container-$c.log" 2>&1
+          done
+
+      - name: Stop the cluster
+        if: always() && steps.cluster.outcome != 'skipped'
+        run: test/fe-pg/cluster/down.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fe-pg-nightly-results
+          path: fepg-results
+
+      - name: Push the merge when everything is green
+        if: >-
+          steps.merge.outcome == 'success' && steps.guard.outcome == 'success' && steps.build.outcome == 'success' &&
+          steps.unit.outcome == 'success' && steps.cluster.outcome == 'success' && steps.smoke.outcome == 'success' &&
+          steps.diff_mysql.outcome == 'success' && steps.diff_pg.outcome == 'success' && steps.corpus.outcome == 'success' &&
+          steps.sqltest.outcome != 'failure' && (github.event_name == 'schedule' || inputs.push_merge)
+        run: git push origin HEAD:fe-pg
+
+      - name: File one routed issue when red
+        if: >-
+          always() && (steps.merge.outcome == 'failure' || steps.guard.outcome == 'failure' || steps.build.outcome == 'failure' ||
+          steps.unit.outcome == 'failure' || steps.cluster.outcome == 'failure' || steps.smoke.outcome == 'failure' ||
+          steps.diff_mysql.outcome == 'failure' || steps.diff_pg.outcome == 'failure' || steps.corpus.outcome == 'failure' ||
+          steps.sqltest.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUT_MERGE: ${{ steps.merge.outcome }}
+          OUT_GUARD: ${{ steps.guard.outcome }}
+          OUT_BUILD: ${{ steps.build.outcome }}
+          OUT_UNIT: ${{ steps.unit.outcome }}
+          OUT_CLUSTER: ${{ steps.cluster.outcome }}
+          OUT_SMOKE: ${{ steps.smoke.outcome }}
+          OUT_DIFF_MYSQL: ${{ steps.diff_mysql.outcome }}
+          OUT_DIFF_PG: ${{ steps.diff_pg.outcome }}
+          OUT_CORPUS: ${{ steps.corpus.outcome }}
+          OUT_SQLTEST: ${{ steps.sqltest.outcome }}
+        run: |
+          test/fe-pg/ci/route_failure.sh "$RESULTS" "$RESULTS/issue"
+          label=$(cat "$RESULTS/issue/label")
+          gh label create "$label" --color 0E8A16 --force
+          gh issue create --title "$(cat "$RESULTS/issue/title")" --body-file "$RESULTS/issue/body.md" --label "$label"
+
+      - name: Fail the run when any gate step failed
+        if: >-
+          always() && (steps.merge.outcome == 'failure' || steps.guard.outcome == 'failure' || steps.build.outcome == 'failure' ||
+          steps.unit.outcome == 'failure' || steps.cluster.outcome == 'failure' || steps.smoke.outcome == 'failure' ||
+          steps.diff_mysql.outcome == 'failure' || steps.diff_pg.outcome == 'failure' || steps.corpus.outcome == 'failure' ||
+          steps.sqltest.outcome == 'failure')
+        run: exit 1

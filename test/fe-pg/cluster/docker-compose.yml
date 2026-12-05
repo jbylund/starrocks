@@ -1,0 +1,104 @@
+# fe-pg WS5 test cluster: leader FE, follower FE, PG-serving observer FE, one BE, Postgres 18.
+# All FEs run the same build output (STARROCKS_OUTPUT/fe) mounted read-only into a JDK 17+ base image.
+# Host ports use 56500-56599 only. Start with ./up.sh, stop with ./down.sh.
+
+x-fe: &fe
+  image: ${FEPG_FE_IMAGE:-starrocks/fe-ubuntu:4.1.7}
+  entrypoint: ["/bin/bash", "/opt/fepg/fe_entrypoint.sh"]
+  volumes:
+    - ${STARROCKS_OUTPUT:?set by up.sh}/fe:/opt/output/fe:ro
+    - ./fe_entrypoint.sh:/opt/fepg/fe_entrypoint.sh:ro
+  networks: [fepg]
+  environment: &fe-env
+    FEPG_SUBNET: ${FEPG_SUBNET:-172.31.56.0/24}
+    FEPG_JAVA_XMX: ${FEPG_JAVA_XMX:-2g}
+
+services:
+  postgres:
+    container_name: fepg-${FEPG_INSTANCE:?}-postgres
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: ${FEPG_PG_PASSWORD:-fepg}
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+    ports: ["${FEPG_PORT_POSTGRES}:5432"]
+    networks:
+      fepg: {ipv4_address: "${FEPG_IP_PG:-172.31.56.30}"}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  fe-leader:
+    <<: *fe
+    container_name: fepg-${FEPG_INSTANCE:?}-fe-leader
+    hostname: fe-leader
+    environment:
+      <<: *fe-env
+      FEPG_ROLE: leader
+    ports: ["${FEPG_PORT_LEADER_MYSQL}:9030", "${FEPG_PORT_LEADER_HTTP}:8030"]
+    networks:
+      fepg: {ipv4_address: "${FEPG_IP_LEADER:-172.31.56.10}"}
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -h127.0.0.1 -P9030 -uroot -e 'select 1' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  fe-follower:
+    <<: *fe
+    container_name: fepg-${FEPG_INSTANCE:?}-fe-follower
+    hostname: fe-follower
+    environment:
+      <<: *fe-env
+      FEPG_ROLE: follower
+      FEPG_HELPER: ${FEPG_IP_LEADER:-172.31.56.10}:9010
+    ports: ["${FEPG_PORT_FOLLOWER_MYSQL}:9030", "${FEPG_PORT_FOLLOWER_HTTP}:8030"]
+    networks:
+      fepg: {ipv4_address: "${FEPG_IP_FOLLOWER:-172.31.56.11}"}
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -h127.0.0.1 -P9030 -uroot -e 'select 1' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  # The observer is the PG-serving node. FEPG_OBSERVER_MAIN_CLASS defaults to the stock main class
+  # until WS1 lands; set it to com.starrocks.pg.StarRocksFE (up.sh --pg) to serve PG on 5432.
+  fe-observer:
+    <<: *fe
+    container_name: fepg-${FEPG_INSTANCE:?}-fe-observer
+    hostname: fe-observer
+    environment:
+      <<: *fe-env
+      FEPG_ROLE: observer
+      FEPG_HELPER: ${FEPG_IP_LEADER:-172.31.56.10}:9010
+      STARROCKS_FE_MAIN_CLASS: ${FEPG_OBSERVER_MAIN_CLASS:-com.starrocks.StarRocksFE}
+    ports: ["${FEPG_PORT_OBSERVER_MYSQL}:9030", "${FEPG_PORT_OBSERVER_HTTP}:8030", "${FEPG_PORT_OBSERVER_PG}:5432"]
+    networks:
+      fepg: {ipv4_address: "${FEPG_IP_OBSERVER:-172.31.56.12}"}
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -h127.0.0.1 -P9030 -uroot -e 'select 1' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  be:
+    container_name: fepg-${FEPG_INSTANCE:?}-be
+    hostname: be
+    image: ${FEPG_BE_IMAGE:-starrocks/be-ubuntu:4.1.8}
+    entrypoint: ["/bin/bash", "/opt/fepg/be_entrypoint.sh"]
+    volumes:
+      - ./be_entrypoint.sh:/opt/fepg/be_entrypoint.sh:ro
+    environment:
+      FEPG_SUBNET: ${FEPG_SUBNET:-172.31.56.0/24}
+    ports: ["${FEPG_PORT_BE_HTTP}:8040"]
+    networks:
+      fepg: {ipv4_address: "${FEPG_IP_BE:-172.31.56.20}"}
+
+networks:
+  fepg:
+    name: fepg-${FEPG_INSTANCE:?}-net
+    ipam:
+      config:
+        - subnet: ${FEPG_SUBNET:-172.31.56.0/24}

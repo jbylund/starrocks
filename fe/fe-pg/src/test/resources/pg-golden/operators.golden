@@ -1,0 +1,41 @@
+select 1 + 2 * 3 - 4, -a, a % 2, a ^ 2, |/ a, @ a from t
+>>> SELECT (1 + (2 * 3)) - 4 AS `?column?`, -1 * `a` AS `?column?`, `a` % 2 AS `?column?`, pow(`a`, 2) AS `?column?`, sqrt(`a`) AS `?column?`, abs(`a`) AS `?column?`
+FROM `t`
+----
+select a || b, a || 'x' || 1 from t
+>>> SELECT concat(`a`, `b`) AS `?column?`, concat(concat(`a`, 'x'), 1) AS `?column?`
+FROM `t`
+----
+select a = b, a <> b, a != b, a < b, a <= b, a >= b from t
+>>> SELECT `a` = `b` AS `?column?`, `a` != `b` AS `?column?`, `a` != `b` AS `?column?`, `a` < `b` AS `?column?`, `a` <= `b` AS `?column?`, `a` >= `b` AS `?column?`
+FROM `t`
+----
+select a ~ 'x', a !~ 'x', a ~* 'x', a !~* 'x', a ilike 'x%', a not like 'y', a similar to 'x' from t
+>>> ERROR 0A000 SIMILAR TO is not supported
+----
+select a and b or not c from t
+>>> SELECT (`a` AND `b`) OR (NOT `c`) AS `?column?`
+FROM `t`
+----
+select a = any(b), a <> all(b), a = any(array[1, 2]) from t
+>>> SELECT array_contains(`b`, `a`) AS `?column?`, NOT (array_contains(`b`, `a`)) AS `?column?`, `a` IN (1, 2) AS `?column?`
+FROM `t`
+----
+select a & b, a | b, a # b, ~ a, a << 1, a >> 1 from t
+>>> SELECT `a` & `b` AS `?column?`, `a` | `b` AS `?column?`, `a` ^ `b` AS `?column?`, ~`a` AS `?column?`, bit_shift_left(`a`, 1) AS `?column?`, bit_shift_right(`a`, 1) AS `?column?`
+FROM `t`
+----
+select a @> b, a <@ b, a && b from t
+>>> SELECT array_contains_all(`a`, `b`) AS `?column?`, array_contains_all(`b`, `a`) AS `?column?`, arrays_overlap(`a`, `b`) AS `?column?`
+FROM `t`
+----
+select a -> 'k', a ->> 'k', a #> '{k}', a #>> '{k}' from t
+>>> SELECT json_query(`a`, '$."k"') AS `?column?`, get_json_string(`a`, '$."k"') AS `?column?`, json_query(`a`, '$."k"') AS `?column?`, get_json_string(`a`, '$."k"') AS `?column?`
+FROM `t`
+----
+select a / b from t
+>>> SELECT `a` / `b` AS `?column?`
+FROM `t`
+----
+select 7 / 2, 7.0 / 2, 7 / 2 / 2
+>>> SELECT 7 DIV 2 AS `?column?`, 7.0 / 2 AS `?column?`, (7 DIV 2) DIV 2 AS `?column?`

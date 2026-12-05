@@ -1,0 +1,29 @@
+select (select string_agg(attname, ', ') from pg_catalog.generate_series(0, pg_catalog.array_upper(pr.prattrs::pg_catalog.int2[], 1)) s, pg_catalog.pg_attribute where attrelid = pr.prrelid and attnum = prattrs[s]) from pg_publication_rel pr
+>>> SELECT nullif(array_join(array_map(__pg_p -> `__pg_p`.`v`, array_filter((SELECT array_agg(named_struct('k', `attnum`, 'v', `attname`)) AS `__p`
+FROM ((VALUES)) `pg_attribute`
+WHERE `attrelid` = `pr`.`prrelid`), __pg_p -> array_contains(`pr`.`prattrs`, `__pg_p`.`k`))), ', '), '') AS `string_agg`
+FROM ((VALUES)) `pr`
+----
+select (select string_agg(a.name, ',') from generate_series(0, array_upper(o.arr, 1)) s, users a where a.id = o.arr[s]) from orders o
+>>> SELECT (SELECT group_concat(`a`.`name` SEPARATOR ',') AS `string_agg`
+FROM `users` AS `a` , LATERAL generate_series(0,array_upper(`o`.`arr`, 1)) s(`s`) 
+WHERE `a`.`id` = (`o`.`arr`[if(`s` >= 1, `s`, NULL)])) AS `string_agg`
+FROM `orders` AS `o`
+----
+select (select string_agg(attname, ', ') from generate_series(0, 1) s, pg_catalog.pg_attribute where attrelid = pr.prrelid and attnum = pr.prattrs[s]) from pg_publication_rel pr
+>>> SELECT (SELECT group_concat(`attname` SEPARATOR ', ') AS `string_agg`
+FROM ((VALUES)) `pg_attribute` , LATERAL generate_series(0,1) s(`s`) 
+WHERE (`attrelid` = `pr`.`prrelid`) AND (`attnum` = (`pr`.`prattrs`[if(`s` >= 1, `s`, NULL)]))) AS `string_agg`
+FROM ((VALUES)) `pr`
+----
+select (select string_agg(attname, ', ') from generate_series(1, array_upper(array[1, 2], 1)) s, pg_catalog.pg_attribute where attnum = (array[3, 4])[s]) from pg_publication_rel pr
+>>> SELECT (SELECT group_concat(`attname` SEPARATOR ', ') AS `string_agg`
+FROM ((VALUES)) `pg_attribute` , LATERAL generate_series(1,array_upper([1, 2], 1)) s(`s`) 
+WHERE `attnum` = ([3, 4][if(`s` >= 1, `s`, NULL)])) AS `string_agg`
+FROM ((VALUES)) `pr`
+----
+select (select string_agg(a.name, ',') from users a where a.id = any (o.arr) and a.grp = o.grp) from orders o
+>>> SELECT (SELECT group_concat(`a`.`name` SEPARATOR ',') AS `string_agg`
+FROM `users` AS `a`
+WHERE (array_contains(`o`.`arr`, `a`.`id`)) AND (`a`.`grp` = `o`.`grp`)) AS `string_agg`
+FROM `orders` AS `o`
